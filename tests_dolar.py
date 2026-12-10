@@ -242,6 +242,27 @@ class Corrida(unittest.TestCase):
         self.assertEqual({e["clave"]: e["valor"] for e in r["parametros"]["editables"]}, pd.defectos())
         self.assertEqual(r["contexto"]["origen"], "programada"); self.assertEqual(r["universo"]["especies"], 2)
 
+    def test_un_papel_que_ya_despego_sale_del_listado_2_pero_sigue_en_el_3_en_curso(self):
+        fin = date(2026, 10, 13)
+        self.barras["CCC"] = barras_v(SUAVE[:83], fin - timedelta(days=82))                                # cruzó hacia arriba hace 10 ruedas y el MACD sigue sobre la señal
+        self.barras["DDD"] = barras_v(SUAVE[:93], fin - timedelta(days=92))                                # cruzó hacia arriba y ya volvió a cruzar hacia abajo: cambió la situación
+        self.items += [{"yahoo": "CCC", "nombre": "Empresa CCC", "simbolos": ["CCCD"]}, {"yahoo": "DDD", "nombre": "Empresa DDD", "simbolos": ["DDDD"]}]
+        self.liq["CCC"] = {"monto_dia": 500000.0, "volumen_dia": 20000.0, "linea": "CCCD"}
+        self.correr(["--programado"])
+        r = self.guardados[0][1]
+        self.assertEqual([f["ticker"] for f in r["lista2"]], ["AAA"])                                      # CCC ya no es «despegó»…
+        self.assertEqual([f["ticker"] for f in r["lista3"]], ["AAA", "CCC"])                               # …pero sigue a la vista, del cruce más reciente al más viejo
+        a, c = r["lista3"]
+        self.assertEqual((a["ruedas_desde_cruce"], a["en_listado2"]), (1, True)); self.assertEqual((c["ruedas_desde_cruce"], c["en_listado2"], c["nombre"], c["operable"]), (10, False, "Empresa CCC", True))
+        self.assertIsNotNone(c["var_desde_cruce_pct"]); self.assertIn("grupo", c)
+        self.assertEqual(r["resumen3"], {"total": 2, "operables": 2, "en_listado2": 1}); self.assertEqual(r["embudo3"]["con_cruce"], 2)
+        self.assertIsNone(r["mensaje3"])
+
+    def test_sin_nada_en_curso_el_listado_3_lo_dice(self):
+        self.correr(["--programado"], barras={"BBB": self.barras["BBB"]})
+        r = self.guardados[0][1]
+        self.assertEqual(r["lista3"], []); self.assertIn("sigue con el MACD por encima", r["mensaje3"])
+
     def test_sin_dato_de_liquidez_nada_se_marca_operable_y_se_avisa(self):
         self.correr(["--programado"], liq={})
         r = self.guardados[0][1]
@@ -436,6 +457,13 @@ class Workflow(unittest.TestCase):
         for frag in ('data-fn="sanmarinodolar"', 'id="params-sd"', "function prepararSD", "function inputsSD", "MODO_USD", 'fn==="sanmarino"||fn==="sanmarinodolar"?pintarSanMarino'):
             self.assertIn(frag, html)
         self.assertIn("workflows/\"+(fn===\"informe\"?\"informe\":fn===\"sanmarino\"?\"sanmarino\":fn===\"sanmarinodolar\"?\"sanmarinodolar\"", html)
+
+    def test_la_pagina_dibuja_el_listado_3_en_curso_sin_romper_los_informes_viejos(self):
+        html = leer("docs", "index.html")
+        for nombre in ("listado3SM", "tarjetaSM3", "tablaSM3"):
+            self.assertIn("function " + nombre, html)
+        self.assertIn("if(!r.lista3)return", html)                                                        # los informes anteriores no traen el listado 3
+        self.assertIn("h+=listado3SM(r,piso)", html)
 
 
 if __name__ == "__main__":

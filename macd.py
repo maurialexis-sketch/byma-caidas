@@ -266,3 +266,35 @@ def listado2(papeles, p, datos_sectores, etiquetar, liquidez=None):
     filas = sorted(_por_empresa(filas), key=lambda f: (not f["operable"], f["ruedas_desde_cruce"], f["hist_pct"]))
     return {"evaluados": embudo["evaluados"], "piso_millones": p["piso_millones"], "lista": filas, "embudo": embudo,
             "resumen": {"total": len(filas), "operables": sum(f["operable"] for f in filas), "con_vortex": sum(f["vortex_alcista"] for f in filas)}}
+
+
+def listado3(papeles, p, datos_sectores, etiquetar, liquidez=None):
+    """El LISTADO 3 «EN CURSO» (SAINT MARINO DÓLAR): seguimiento de los CEDEARs que cruzaron el MACD hacia arriba la señal y SIGUEN arriba. No es una señal de entrada: el listado 2 solo
+    muestra el cruce reciente y poco separado, y un papel que despegó sale de él (y del 1) aunque el MACD siga sobre la señal. Este listado lo mantiene a la vista hasta que la situación
+    cambia: el MACD vuelve a cruzar hacia abajo (histograma ≤ 0), que es también la salida del backtest del listado 2. Condiciones, a la vez: 1) arriba (histograma > 0) y 2) con el cruce
+    a la vista (si siempre estuvo arriba, sin cruce en el histórico, no hay desde cuándo seguirlo). Sin tope de ruedas, de separación ni de Vortex (el Vortex se muestra, no filtra).
+    Cada fila agrega 'var_desde_cruce_pct' (variación del cierre de hoy contra el cierre de la rueda del cruce) y 'en_listado2' (hoy también está en el listado 2).
+    Orden: operables primero y, dentro de cada grupo, el cruce más reciente primero. Mismo criterio de liquidez y de «una empresa una vez» que los otros listados."""
+    piso = p["piso_millones"] * 1e6
+    embudo = {"evaluados": 0, "arriba": 0, "con_cruce": 0, "sin_historia": 0}
+    filas = []
+    for pa in _recientes(papeles):
+        e = estado(pa.c, p)
+        if e is None:
+            embudo["sin_historia"] += 1
+            continue
+        embudo["evaluados"] += 1
+        if not e["arriba"]:
+            continue
+        embudo["arriba"] += 1
+        if e["ruedas_desde_cruce"] is None:
+            continue
+        embudo["con_cruce"] += 1
+        v = vortex(pa.h, pa.l, pa.c, p["vortex_periodo"])
+        fila = _fila(pa, e, v, p, etiquetar, piso, liquidez)
+        fila["var_desde_cruce_pct"] = (pa.c[-1] / pa.c[-1 - e["ruedas_desde_cruce"]] - 1) * 100
+        fila["en_listado2"] = all(etapas_listado2(e, v, p))
+        filas.append(fila)
+    filas = sorted(_por_empresa(filas), key=lambda f: (not f["operable"], f["ruedas_desde_cruce"], -f["hist_pct"]))
+    return {"evaluados": embudo["evaluados"], "piso_millones": p["piso_millones"], "lista": filas, "embudo": embudo,
+            "resumen": {"total": len(filas), "operables": sum(f["operable"] for f in filas), "en_listado2": sum(f["en_listado2"] for f in filas)}}

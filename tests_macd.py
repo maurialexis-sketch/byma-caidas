@@ -519,5 +519,52 @@ class ContrasenaYPagina(unittest.TestCase):
         self.assertIn("r.lista2", self.html)                                                       # los informes anteriores no traen el listado 2: la página no se rompe
 
 
+class Listado3EnCurso(unittest.TestCase):
+    """El listado 3 «en curso» (Saint Marino Dólar): tras el cruce hacia arriba el papel NO desaparece hasta que el MACD vuelve a cruzar hacia abajo."""
+    SUBE, BAJA = 72, 91                                                                          # en SUAVE el MACD cruza hacia arriba en t=72 y hacia abajo en t=91 (ver Listado2.T0)
+
+    def listar(self, papeles, **kw):
+        return macd.listado3(papeles, dict(P, **kw), {"papeles": {}}, None)
+
+    def test_el_papel_sigue_en_la_lista_todas_las_ruedas_entre_el_cruce_hacia_arriba_y_el_cruce_hacia_abajo(self):
+        s = macd.serie(SUAVE, 12, 26, 9)
+        self.assertGreater(s["hist"][self.BAJA - 1], 0); self.assertLessEqual(s["hist"][self.BAJA], 0)
+        for t in range(self.SUBE, self.BAJA):
+            r = self.listar([papel_v("A", SUAVE[:t + 1])])
+            self.assertEqual([f["ticker"] for f in r["lista"]], ["A"], f"rueda {t}: desapareció antes de que el MACD cruzara hacia abajo")
+            self.assertEqual(r["lista"][0]["ruedas_desde_cruce"], t - self.SUBE)
+
+    def test_antes_del_cruce_y_despues_del_cruce_hacia_abajo_no_esta(self):
+        self.assertEqual(self.listar([papel_v("A", SUAVE[:self.SUBE])])["lista"], [])            # todavía debajo de la señal
+        self.assertEqual(self.listar([papel_v("A", SUAVE[:self.BAJA + 1])])["lista"], [])        # la situación cambió: el MACD volvió a cruzar hacia abajo
+
+    def test_el_listado_2_lo_suelta_antes_pero_el_3_lo_mantiene_y_lo_marca(self):
+        cerca, lejos = papel_v("A", SUAVE[:self.SUBE + 2]), papel_v("A", SUAVE[:self.SUBE + 11])
+        self.assertEqual(macd.listado2([lejos], P, {"papeles": {}}, None)["lista"], [])          # ya despegó y salió del listado 2…
+        f = self.listar([lejos])["lista"][0]
+        self.assertEqual((f["ruedas_desde_cruce"], f["en_listado2"]), (10, False))               # …pero sigue en el 3
+        self.assertTrue(self.listar([cerca])["lista"][0]["en_listado2"])
+        self.assertEqual(self.listar([cerca])["resumen"], {"total": 1, "operables": 1, "en_listado2": 1})
+
+    def test_la_variacion_desde_el_cruce_se_mide_contra_el_cierre_de_esa_rueda(self):
+        f = self.listar([papel_v("A", SUAVE[:self.SUBE + 8])])["lista"][0]
+        self.assertAlmostEqual(f["var_desde_cruce_pct"], (SUAVE[self.SUBE + 7] / SUAVE[self.SUBE] - 1) * 100, places=9)
+        self.assertEqual(self.listar([papel_v("A", SUAVE[:self.SUBE + 1])])["lista"][0]["var_desde_cruce_pct"], 0.0)       # cruzó hoy
+
+    def test_sin_cruce_a_la_vista_o_sin_historia_no_entra_y_el_vortex_no_filtra(self):
+        r = self.listar([papel_v("R", [100 * 1.01 ** k for k in range(80)]), papel_v("C", SUAVE[:20])])
+        self.assertEqual(r["lista"], []); self.assertEqual(r["embudo"], {"evaluados": 1, "arriba": 1, "con_cruce": 0, "sin_historia": 1})
+        f = self.listar([papel_v("A", SUAVE[:self.SUBE + 6], alcista=False)])["lista"][0]         # con el Vortex bajista igual sigue (en el listado 2 no entraría)
+        self.assertFalse(f["vortex_alcista"]); self.assertFalse(f["en_listado2"])
+
+    def test_orden_operables_primero_y_cruce_mas_reciente_primero(self):
+        r = self.listar([papel_v("VIEJO", SUAVE[:self.SUBE + 9]), papel_v("NUEVO", SUAVE[:self.SUBE + 2]), papel_v("POCO", SUAVE[:self.SUBE + 2], v=1e3)])
+        self.assertEqual([f["ticker"] for f in r["lista"]], ["NUEVO", "VIEJO", "POCO"])
+
+    def test_el_vortex_se_calcula_con_el_periodo_configurado_en_la_fila(self):
+        f = self.listar([papel_v("A", SUAVE[:self.SUBE + 4])])["lista"][0]
+        self.assertGreater(f["vi_mas"], f["vi_menos"])
+
+
 if __name__ == "__main__":
     unittest.main()

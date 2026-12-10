@@ -1140,6 +1140,30 @@ function listado2SM(r,c,piso){   // el listado 2 (los informes anteriores a esta
      ["…y a "+fnu(c.dist2_pct,2)+"% del precio o menos sobre la señal",E.pegado]].concat(vx?[["…y con el Vortex confirmando (VI+ > VI−)",E.vortex]]:[])
       .map(function(f){return "<tr><td>"+f[0]+"</td>"+cel("<b>"+fi.format(f[1])+"</b>")+"</tr>"}).join("")+"</tbody></table></div>";
   return h}
+function tarjetaSM3(f){
+  var otras=f.otras_lineas&&f.otras_lineas.length?"<span>otras líneas: "+esc(f.otras_lineas.join(", "))+"</span>":"";
+  var cr=f.ruedas_desde_cruce,cuando=cr===0?"cruzó hoy":"cruzó hace "+cr+(cr===1?" rueda":" ruedas"),vd=f.var_desde_cruce_pct;
+  return "<div class=\"card\" style=\"border-left-color:var(--accent)\"><div class=\"top\"><div><span class=\"pill "+(f.operable?"go":"warn")+"\">"+(f.operable?"OPERABLE":"SOLO SEÑAL")+"</span><span class=\"tk\">"+esc(f.ticker)+"</span>"+(f.en_listado2?"<span class=\"pill go\" style=\"margin-left:6px\">también en listado 2</span>":"")+"</div>"+
+    "<div class=\"caida\">"+(vd==null?"":fpc(vd,1))+"</div></div>"+
+    lineaEmpresaSM(f,otras)+
+    "<div class=\"det\"><span>Precio <b>"+(MODO_USD?"US$ ":"")+fp.format(f.precio)+"</b></span><span>MACD <b>"+fs.format(f.macd)+"</b></span><span>Señal <b>"+fs.format(f.senal)+"</b></span><span>MACD <b>"+(f.bajo_cero?"bajo":"sobre")+" cero</b></span></div>"+
+    "<div class=\"det\"><span><b>"+cuando+"</b></span><span>Separación <b>+"+fnu(f.hist_pct,2)+"%</b> del precio</span></div>"+
+    "<div class=\"det\">"+vortexSM(f)+"</div>"+
+    lineaMontoSM(f)+
+    "<div class=\"alerta\" style=\"color:var(--muted)\">"+(vd==null?"":"El cierre de hoy está "+fpc(vd,1)+" respecto del cierre de la rueda del cruce. ")+"Sale de esta lista cuando el MACD vuelva a cruzar hacia abajo la señal.</div></div>"}
+function tablaSM3(L){return L.map(tarjetaSM3).join("")}
+function listado3SM(r,piso){   // el listado 3 «en curso» (solo Saint Marino Dólar; los informes anteriores no lo traen: no se dibuja)
+  if(!r.lista3)return "";
+  var L=r.lista3,E=r.embudo3,h="";
+  h+="<h3 class=\"bt\">En curso: sigue por encima de la señal <small style=\"font-weight:400;color:var(--muted)\">· listado 3 · "+L.length+" papeles</small></h3>"+
+    "<div class=\"nota\" style=\"margin:0 0 8px\">Seguimiento, <b>no es una señal de entrada</b>: CEDEARs donde el <b>MACD cruzó hacia arriba</b> la señal y <b>sigue por encima</b>, aunque ya hayan salido del listado 2 por separarse más o por pasar las ruedas. Cada papel <b>queda en esta lista hasta que el MACD vuelva a cruzar hacia abajo</b> la señal. Sin límite de ruedas ni de separación. Ordenados del cruce más reciente al más antiguo.</div>";
+  if(!L.length)h+="<div class=\"vacio\" style=\"font-size:19px;font-weight:600;color:var(--text);padding:26px 8px\">"+esc(r.mensaje3||"Hoy ningún CEDEAR sigue con el MACD por encima de la señal después de un cruce")+"</div>";
+  else{
+    var op=L.filter(function(f){return f.operable}),so=L.filter(function(f){return !f.operable});
+    h+="<div style=\"margin:6px 0 4px;font-size:13px\"><span class=\"pill go\" style=\"margin:0 6px 0 0\">OPERABLE</span>"+txtOperable(piso)+" · "+op.length+"</div>"+(op.length?tablaSM3(op):"<div class=\"nota\">Ninguno.</div>");
+    h+="<details open><summary><span class=\"pill warn\" style=\"margin:0 6px 0 0\">SOLO SEÑAL</span>"+txtSolo(piso)+" · "+so.length+"</summary><div style=\"margin-top:6px\">"+(so.length?tablaSM3(so):"<div class=\"nota\">Ninguno.</div>")+"</div></details>"}
+  h+="<div class=\"nota\" style=\"margin-top:6px\">De "+fi.format(E.evaluados)+" evaluados, "+fi.format(E.arriba)+" tienen el MACD por encima de la señal y "+fi.format(E.con_cruce)+" con el cruce a la vista (los que siempre estuvieron arriba en el histórico no tienen desde cuándo seguirlos). El Vortex se muestra pero no filtra.</div>";
+  return h}
 function pintarSalteoSM(r,entrada){
   var lista=INDICE.filter(function(e){return e.funcion===(r.funcion||"sanmarino")}),k=-1;
   for(var j=0;j<lista.length;j++)if(lista[j].etiqueta!=="SALTEADO"){k=j;break}
@@ -1173,6 +1197,7 @@ function pintarSanMarino(r,entrada){
       .concat(c.bajo_cero?[["…y con el MACD bajo cero",E.bajo_cero]]:[]).map(function(f){return "<tr><td>"+f[0]+"</td>"+cel("<b>"+fi.format(f[1])+"</b>")+"</tr>"}).join("")+"</tbody></table></div>"+
     "<div class=\"nota\" style=\"margin-top:2px\">"+(MODO_USD?"Cuenta tickers de Nueva York (cada empresa una sola vez). ":"Cuenta líneas de CEDEARs (una empresa con dos líneas cuenta dos veces acá y una sola en la lista). ")+(E.sin_historia?E.sin_historia+(E.sin_historia===1?" papel no se evaluó":" papeles no se evaluaron")+" por tener menos de "+c.ruedas_minimas+" ruedas de histórico: el MACD no se aproxima con menos datos.":"")+"</div>";
   h+=listado2SM(r,c,piso);
+  h+=listado3SM(r,piso);
   h+="<h3 class=\"bt\">Cómo se arma</h3><ul class=\"sup\">"+
     (MODO_USD?"<li><b>Datos</b> al cierre del "+dmy2(r.fecha_datos)+" (última rueda de Nueva York): el gráfico diario en dólares de Yahoo Finance de la acción o ETF que respalda cada CEDEAR que Bull Market ofrece en dólares ("+r.universo.especies+" papeles, uno por empresa). Yahoo ya ajusta los splits; los dividendos no. No se usa BYMA para los precios.</li>":
       "<li><b>Datos</b> al cierre del "+dmy2(r.fecha_datos)+" (última rueda cerrada), CEDEARs en pesos, sobre el cierre ajustado por splits. Los precios de BYMA tienen unos 20 minutos de atraso.</li>")+
@@ -1180,6 +1205,7 @@ function pintarSanMarino(r,entrada){
     "<li><b>A punto de cruzar hacia arriba</b>: el histograma es negativo (la negra está debajo de la roja), subió "+c.dias+" ruedas seguidas hasta hoy y la distancia entre las dos líneas es de "+fnu(c.dist_pct,2)+"% del precio o menos. Si ya la cruzó, no entra.</li>"+
     (r.lista2&&c.dist2_pct!=null?"<li><b>Listado 2, «despegó»</b>: el histograma es positivo (el MACD está por encima de la señal), el cruce hacia arriba ocurrió hace "+c.ruedas_cruce+(c.ruedas_cruce===1?" rueda":" ruedas")+" o menos (0 = hoy; si siempre estuvo arriba, sin cruce a la vista, no entra), el histograma de hoy es mayor que el de ayer y la separación es de "+fnu(c.dist2_pct,2)+"% del precio o menos: el punto de entrada está cerca del cruce, no lejos.</li>"+
       "<li><b>Vortex</b> (período "+c.vortex_periodo+"): VI+ = Σ|máximo de hoy − mínimo de ayer| ÷ Σ rango verdadero; VI− = Σ|mínimo de hoy − máximo de ayer| ÷ Σ rango verdadero, sobre las últimas "+c.vortex_periodo+" ruedas. VI+ por encima de VI− = fuerza alcista, que es lo que «confirma» el cruce del MACD. "+(vx2(c)?"En el listado 2 es una condición. ":"En el listado 2 se muestra pero no se exige. ")+"En el listado 1 es solo informativo: todavía no hay cruce que confirmar.</li>":"")+
+    (r.lista3?"<li><b>Listado 3, «en curso»</b> (seguimiento, no es una señal de entrada): el MACD cruzó hacia arriba la señal (hay un cruce a la vista en el histórico) y hoy sigue por encima. Sin tope de ruedas, de separación ni de Vortex: el papel sale recién cuando el histograma vuelve a ser cero o negativo (el MACD cruzó hacia abajo), la misma salida del backtest del listado 2. Muestra cuánto varió el cierre desde la rueda del cruce.</li>":"")+
     "<li><b>Cruce estimado</b> (informativo): cuántas ruedas tardaría en cruzar si el histograma siguiera subiendo al ritmo de hoy. Es una extrapolación, no una predicción.</li>"+
     (MODO_USD?"<li><b>Sin filtro de liquidez</b>: el gráfico de Nueva York no dice nada de la liquidez del CEDEAR, así que cada papel muestra lo operado HOY en su línea en dólares (D) en BYMA (foto del día, no un promedio; fuente data912). «Operable» = al menos US$ "+fi.format(piso*1000)+" mil hoy; «solo señal» = menos o sin dato (entrar o salir puede costar más de lo que se ve).</li>":
       "<li><b>Sin filtro de liquidez</b>: cada papel muestra su monto promedio de 5 ruedas; «operable» = por encima de "+fi.format(piso)+" M, «solo señal» = menos (entrar o salir puede costar más de lo que se ve). Una empresa figura una vez (la línea más líquida).</li>")+

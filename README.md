@@ -304,9 +304,15 @@ Lo mismo que SAN MARINO (listado 1 «a punto de cruzar», listado 2 «despegó»
   volátiles que los de CEDEARs en pesos: con el 0,5% el 25/11/2026 había 71 papeles «a punto de cruzar» de 267 evaluados. Se ajusta desde la página.
 - **Calendario**: la rueda esperada se calcula con la hora de **Nueva York** (con su horario de verano, `fuente_ny.hora_ny`): día hábil desde las 16:30 → la de hoy; antes de las 9:30 → la última rueda hábil anterior; en medio → se saltea. No hay calendario
   de feriados de EE.UU.: se detecta porque Yahoo no trae la rueda del día (el 26/11/2026, Acción de Gracias, el informe quedó en la rueda del 25). Cron: lunes a viernes 21:30 UTC (siempre después del cierre) y GitHub lo atrasa como al resto.
+- **Listado 3 «en curso» (seguimiento, 10/12/2026)**: el dueño notó que los papeles desaparecían de la pantalla apenas cumplían el objetivo: salen del listado 1 al cruzar y, si no pasan el listado 2 (cruce de hace 3 ruedas o
+  menos, separación de 0,15% o menos, histograma abriéndose y Vortex), no figuran en ninguna lista aunque el MACD siga por encima de la señal. El listado 3 (`macd.listado3`) los mantiene a la vista: todo CEDEAR con el MACD **por encima
+  de la señal y con el cruce hacia arriba a la vista** en el histórico, sin tope de ruedas, de separación ni de Vortex (se muestra, no filtra). **Sale cuando el MACD vuelve a cruzar hacia abajo** (histograma ≤ 0), la misma salida del backtest
+  del listado 2. Cada tarjeta muestra hace cuántas ruedas cruzó, cuánto varió el cierre desde la rueda del cruce (`var_desde_cruce_pct`) y una marca si hoy también está en el listado 2 (`en_listado2`). **No es una señal de entrada**: un papel
+  que lleva 30 ruedas arriba ya hizo gran parte del movimiento, y la lista no dice si conviene entrar. Los listados 1 y 2 no se tocaron (la regla de entrada es la misma). Solo en esta pantalla: San Marino (pesos) quedó como estaba.
+  Los informes publicados antes de este cambio no traen `lista3` y la página no la dibuja. Pruebas: `tests_macd.py` (`Listado3EnCurso`: el papel está en la lista cada rueda entre el cruce hacia arriba y el cruce hacia abajo) y `tests_dolar.py`.
 - **Vara**: el S&P 500 en dólares (^GSPC, Yahoo) de los últimos 12 meses.
 - **Sin backtest**: no se armó el del listado 2 para esta pantalla (el de San Marino es el de CEDEARs en pesos y no vale para esto).
-- Archivos: `fuente_ny.py`, `generar_sanmarino_dolar.py`, `parametros_macd_dolar.py`, `config_macd_dolar.json`, `cedears_dolar.json`, `.github/workflows/sanmarinodolar.yml`; reutiliza `macd.py` (con un parámetro `liquidez` opcional en `listado`/`listado2`). Pruebas: `tests_dolar.py`.
+- Archivos: `fuente_ny.py`, `generar_sanmarino_dolar.py`, `parametros_macd_dolar.py`, `config_macd_dolar.json`, `cedears_dolar.json`, `.github/workflows/sanmarinodolar.yml`; reutiliza `macd.py` (con un parámetro `liquidez` opcional en `listado`/`listado2`/`listado3`). Pruebas: `tests_dolar.py`.
 - Limitaciones: Yahoo no es una API oficial (puede cambiar o cortar sin aviso; hay un segundo servidor y reintentos); sus precios están ajustados por splits pero no por dividendos; y data912 es otra fuente gratuita de terceros.
 
 
