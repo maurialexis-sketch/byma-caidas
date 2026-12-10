@@ -403,6 +403,26 @@ class Corrida(unittest.TestCase):
         self.assertEqual((r["criterios"]["dist2_pct"], r["criterios"]["ruedas_cruce"], r["criterios"]["vortex_exigir"], r["criterios"]["vortex_periodo"]), (0.15, 3, True, 14))
         self.assertTrue(any(e["clave"] == "vortex_exigir" for e in r["parametros"]["editables"]))
 
+    def test_el_informe_trae_el_listado_3_en_curso_y_un_papel_que_ya_despego_no_desaparece(self):
+        self.barras["T"] = barras_v(SUAVE[:83], self.MARTES.date() - timedelta(days=82))                       # cruzó hacia arriba hace 10 ruedas y el MACD sigue sobre la señal
+        self.correr(["--programado"])
+        r = self.guardados[0][1]
+        self.assertEqual(r["lista"], []); self.assertEqual(r["lista2"], [])                                    # ya no es «a punto de cruzar» ni «despegó»…
+        self.assertEqual([f["ticker"] for f in r["lista3"]], ["T"])                                            # …pero sigue a la vista
+        f = r["lista3"][0]
+        self.assertEqual((f["ruedas_desde_cruce"], f["en_listado2"], f["operable"]), (10, False, True)); self.assertIsNotNone(f["var_desde_cruce_pct"]); self.assertIn("grupo", f)
+        self.assertEqual(r["resumen3"], {"total": 1, "operables": 1, "en_listado2": 0}); self.assertEqual(r["embudo3"]["con_cruce"], 1); self.assertIsNone(r["mensaje3"])
+
+    def test_en_san_marino_el_listado_3_marca_los_que_tambien_estan_en_el_2_y_dice_si_no_hay_nada(self):
+        self.barras["T"] = barras_v(SUAVE[:74], self.MARTES.date() - timedelta(days=73))                       # cruzó hace 1 rueda: está en el listado 2 y en el 3
+        self.correr(["--programado"])
+        r = self.guardados[0][1]
+        self.assertEqual(([f["ticker"] for f in r["lista2"]], [f["ticker"] for f in r["lista3"]], r["lista3"][0]["en_listado2"]), (["T"], ["T"], True))
+        self.barras["T"] = barras([100 + k for k in range(80)], inicio=self.MARTES.date() - timedelta(days=79), v=5e7)
+        self.correr([])
+        r = self.guardados[1][1]
+        self.assertEqual(r["lista3"], []); self.assertIn("sigue con el MACD por encima", r["mensaje3"])
+
     def test_sin_nada_el_listado_2_lo_dice(self):
         self.correr([])                                                                                         # la serie A_PUNTO todavía no cruzó
         r = self.guardados[0][1]
@@ -512,6 +532,11 @@ class ContrasenaYPagina(unittest.TestCase):
         self.assertIn("probarEscritura(gh,tok)", self.html)                                         # al diagnosticar un 403
         self.assertIn("MSG_SOLO_LEE", self.html); self.assertIn("«Comportamiento»", self.html)     # el nombre que GitHub muestra traducido
         self.assertIn('t.slice(-4)', self.html)                                                     # se ve con qué token se está trabajando
+
+    def test_la_pagina_dibuja_el_listado_3_en_san_marino_y_en_saint_marino_dolar(self):
+        for nombre in ("listado3SM", "tarjetaSM3"):
+            self.assertIn("function " + nombre, self.html)
+        self.assertIn("San Marino y Saint Marino Dólar", self.html)
 
     def test_la_pagina_dibuja_el_listado_2_y_el_vortex(self):
         for nombre in ("listado2SM", "tarjetaSM2", "vortexSM"):

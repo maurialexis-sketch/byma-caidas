@@ -49,16 +49,21 @@ def _filas(lista):
     return filas
 
 
-def armar(res, vara, fecha_datos, universo, rel, avisos, datos, valores, origen, cambios, res2=None):
-    """Diccionario del informe a partir de los resultados de macd.listado (listado 1) y macd.listado2 (listado 2, opcional) y la vara."""
+MENSAJE3 = "Hoy ningún CEDEAR sigue con el MACD por encima de la señal después de un cruce"
+
+
+def armar(res, vara, fecha_datos, universo, rel, avisos, datos, valores, origen, cambios, res2=None, res3=None):
+    """Diccionario del informe a partir de los resultados de macd.listado (listado 1), macd.listado2 (listado 2, opcional) y macd.listado3 (listado 3 «en curso», opcional) y la vara."""
     p = macd.de_params(valores)
     filas = _filas(res["lista"])
     filas2 = _filas(res2["lista"]) if res2 else []
+    filas3 = _filas(res3["lista"]) if res3 else []
     return {"funcion": "sanmarino", "generado": rel.ahora().isoformat(timespec="seconds"), "fecha_datos": str(fecha_datos), "aviso": AVISO, "nota": NOTA_PESOS,
             "universo": {**universo, "evaluados": res["evaluados"]}, "vara": vara, "lista": filas, "embudo": res["embudo"], "resumen": res["resumen"], "piso_millones": res["piso_millones"],
             "mensaje": None if filas else "Hoy ningún CEDEAR está a punto de cruzar", "avisos": avisos, "datos": datos,
             "lista2": filas2, "embudo2": res2["embudo"] if res2 else None, "resumen2": res2["resumen"] if res2 else None,
             "mensaje2": None if filas2 or not res2 else "Hoy ningún CEDEAR despegó por encima de la señal con estas condiciones",
+            **({"lista3": filas3, "embudo3": res3["embudo"], "resumen3": res3["resumen"], "mensaje3": None if filas3 else MENSAJE3} if res3 else {}),
             "parametros": {**pm.descripcion(valores), "cambios": cambios},
             "criterios": {"macd": f"EMA {p['rapido']} − EMA {p['lento']}", "senal": f"EMA {p['senal']} del MACD", "dias": p["dias"], "dist_pct": p["dist_pct"], "bajo_cero": p["bajo_cero"],
                           "ruedas_minimas": macd.ruedas_minimas(p), "dist2_pct": p["dist2_pct"], "ruedas_cruce": p["ruedas_cruce"], "vortex_exigir": p["vortex_exigir"], "vortex_periodo": p["vortex_periodo"]},
@@ -179,7 +184,8 @@ def main():
     etiquetar = lambda t: sectores.etiquetar(t, por_ticker[t].tipo, datos_sectores)["subyacente"]
     res = macd.listado(papeles, params, datos_sectores, etiquetar)
     res2 = macd.listado2(papeles, params, datos_sectores, etiquetar)
-    for f in res["lista"] + res2["lista"]:
+    res3 = macd.listado3(papeles, params, datos_sectores, etiquetar)
+    for f in res["lista"] + res2["lista"] + res3["lista"]:
         et = sectores.etiquetar(f["ticker"], "cedear", datos_sectores)
         f["grupo"], f["sector"], f["subsector"] = et["grupo"], et["sector"], et["subsector"]
     universo = {"especies": len(especies), "con_datos": len(papeles), "sin_respuesta": fallidos, "sin_cotizacion_en_la_fecha": len(sin_fecha)}
@@ -188,7 +194,9 @@ def main():
     e2 = res2["embudo"]
     gb.log(f"San Marino, listado 2 (despegó): {e2['arriba']} con el MACD sobre la señal, {e2['reciente']} con cruce reciente, {e2['se_separa']} separándose, {e2['pegado']} con poca separación, "
            f"{res2['resumen']['total']} con la confirmación del Vortex ({res2['resumen']['operables']} operables).")
-    out = armar(res, vara, ref, universo, rel, avisos, datos, valores, origen, textos_cambios, res2)
+    e3 = res3["embudo"]
+    gb.log(f"San Marino, listado 3 (en curso): {e3['arriba']} con el MACD sobre la señal, {res3['resumen']['total']} con el cruce a la vista ({res3['resumen']['operables']} operables, {res3['resumen']['en_listado2']} también en el listado 2).")
+    out = armar(res, vara, ref, universo, rel, avisos, datos, valores, origen, textos_cambios, res2, res3)
 
     if a.solo_claro:
         with open(a.solo_claro, "w", encoding="utf-8") as f:
@@ -200,7 +208,7 @@ def main():
         if cambios or not os.path.exists(a.parametros):
             pm.guardar(valores, a.parametros)
             gb.log(f"Parámetros guardados para la próxima corrida en {os.path.basename(a.parametros)}.")
-    print(f"SAN MARINO datos al {ref}: {res['evaluados']} CEDEARs evaluados → {res['resumen']['total']} a punto de cruzar, {res2['resumen']['total']} despegaron"
+    print(f"SAN MARINO datos al {ref}: {res['evaluados']} CEDEARs evaluados → {res['resumen']['total']} a punto de cruzar, {res2['resumen']['total']} despegaron, {res3['resumen']['total']} en curso"
           + ("" if out["lista"] else f". {out['mensaje']}"))
 
 

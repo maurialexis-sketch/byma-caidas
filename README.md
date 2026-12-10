@@ -232,6 +232,11 @@ No hay backtest de este listado: no sabemos si estas entradas funcionaron en el 
 
 Pruebas: `tests_macd.py` (Vortex calculado a mano, cruce reciente, cada condición del listado 2, parámetros, informe de punta a punta, página).
 
+**Listado 3 «en curso» en San Marino (10/12/2026).** Mismo motivo y misma regla que en Saint Marino Dólar (ver esa sección): un papel que despegó salía del listado 2 aunque el MACD siguiera sobre la señal. El listado 3 lo mantiene a la vista
+**hasta que el MACD vuelve a cruzar hacia abajo la señal**, sin tope de ruedas, de separación ni de Vortex. Es seguimiento, no una señal de entrada: la entrada sigue siendo el listado 2. Los listados 1 y 2 no cambiaron. Con datos del 10/12/2026
+trae unos 160 papeles (más de la mitad de los CEDEARs evaluados, porque el mercado venía subiendo): es una lista larga por diseño; operables primero y el cruce más reciente primero. Si resulta demasiado larga, se puede agregar un tope de ruedas editable
+(no se hizo: no se pidió).
+
 #### Backtest del listado 2 (`sanmarino_listado2`, workflow *Backtest*)
 
 `sanmarino_bt.py`; se lanza desde Actions → *Backtest* → variante `sanmarino_listado2` (por defecto solo CEDEARs, la vara es el S&P 500 en pesos). Reglas, **fijadas antes de ver ningún resultado**:
@@ -308,7 +313,7 @@ Lo mismo que SAN MARINO (listado 1 «a punto de cruzar», listado 2 «despegó»
   menos, separación de 0,15% o menos, histograma abriéndose y Vortex), no figuran en ninguna lista aunque el MACD siga por encima de la señal. El listado 3 (`macd.listado3`) los mantiene a la vista: todo CEDEAR con el MACD **por encima
   de la señal y con el cruce hacia arriba a la vista** en el histórico, sin tope de ruedas, de separación ni de Vortex (se muestra, no filtra). **Sale cuando el MACD vuelve a cruzar hacia abajo** (histograma ≤ 0), la misma salida del backtest
   del listado 2. Cada tarjeta muestra hace cuántas ruedas cruzó, cuánto varió el cierre desde la rueda del cruce (`var_desde_cruce_pct`) y una marca si hoy también está en el listado 2 (`en_listado2`). **No es una señal de entrada**: un papel
-  que lleva 30 ruedas arriba ya hizo gran parte del movimiento, y la lista no dice si conviene entrar. Los listados 1 y 2 no se tocaron (la regla de entrada es la misma). Solo en esta pantalla: San Marino (pesos) quedó como estaba.
+  que lleva 30 ruedas arriba ya hizo gran parte del movimiento, y la lista no dice si conviene entrar. Los listados 1 y 2 no se tocaron (la regla de entrada es la misma). Se agregó el mismo día a **San Marino (pesos)**: es el mismo `macd.listado3`, sin la columna de liquidez propia de dólares.
   Los informes publicados antes de este cambio no traen `lista3` y la página no la dibuja. Pruebas: `tests_macd.py` (`Listado3EnCurso`: el papel está en la lista cada rueda entre el cruce hacia arriba y el cruce hacia abajo) y `tests_dolar.py`.
 - **Vara**: el S&P 500 en dólares (^GSPC, Yahoo) de los últimos 12 meses.
 - **Sin backtest**: no se armó el del listado 2 para esta pantalla (el de San Marino es el de CEDEARs en pesos y no vale para esto).
