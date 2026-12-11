@@ -16,7 +16,7 @@ from datetime import date, timedelta
 import requests
 
 import backtest as bt
-import conector, generar, generar_backtest as gb, generar_informe as gi, indices, macd, parametros_macd as pm, reloj, sectores
+import conector, correo, generar, generar_backtest as gb, generar_informe as gi, indices, macd, parametros_macd as pm, reloj, sectores
 
 AVISO = "Filtro objetivo para decidir mirando el gráfico. No es una recomendación de compra."
 NOTA_PESOS = ("El MACD se calcula sobre el precio del CEDEAR en pesos: mezcla el movimiento del activo con el del dólar. "
@@ -109,6 +109,7 @@ def main():
                 json.dump(out, f, ensure_ascii=False, indent=1)
         else:
             gb.log("Guardado cifrado (aviso de informe salteado): docs/data/" + generar.guardar("sanmarino", out, generar.derivar(contrasena, generar.cargar_meta()), etiqueta="SALTEADO"))
+            correo.enviar(out, gb.log)
 
     rel = reloj.Reloj()
     conector.RELOJ = rel.epoch
@@ -205,6 +206,7 @@ def main():
     else:
         archivo = generar.guardar("sanmarino", out, generar.derivar(contrasena, generar.cargar_meta()))
         gb.log(f"Guardado cifrado: docs/data/{archivo}")
+        correo.enviar(out, gb.log)                                    # copia en claro SOLO por mail (ver correo.py); nunca al repositorio ni al log
         if cambios or not os.path.exists(a.parametros):
             pm.guardar(valores, a.parametros)
             gb.log(f"Parámetros guardados para la próxima corrida en {os.path.basename(a.parametros)}.")

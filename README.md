@@ -19,6 +19,23 @@ y podés instalar como app.
 5. En el celular (Chrome): abrir `https://TU-USUARIO.github.io/NOMBRE-DEL-REPO/`, escribir la clave, menú ⋮ →
    **Instalar app** / *Agregar a la pantalla de inicio*. La clave queda derivada en ese dispositivo; "Cerrar sesión" la borra.
 
+## Copia en claro por mail (CANDIDATOS, SAN MARINO, SAINT MARINO DÓLAR)
+Cada corrida de esas tres pestañas, además de publicar el informe cifrado, manda una copia **en claro** al Gmail del dueño (`correo.py`).
+Sirve para que otra herramienta (por ejemplo un asistente con acceso a ese Gmail) lea las listas sin la clave de la página.
+- **Va solo por mail.** La copia en claro nunca se escribe en el repositorio ni en los logs de Actions (el repositorio es público). Si el envío
+  falla, la corrida sigue: el informe ya quedó guardado cifrado y Actions muestra un aviso con el tipo de error, sin contenido.
+- **Asunto fijo**: `Caídas BYMA | Candidatos | AAAA-MM-DD`, `Caídas BYMA | San Marino | AAAA-MM-DD`, `Caídas BYMA | Saint Marino Dolar | AAAA-MM-DD`
+  (la fecha es la de la rueda informada; un día salteado agrega `| SALTEADO` y el motivo).
+- **Cuerpo**: una tabla por listado, una fila por papel, columnas separadas por ` | `. CANDIDATOS: papel, señal, precio (entrada al cierre), soporte,
+  objetivo (resistencia), stop (soporte − 1%; en BOLLINGER, la banda inferior), R/B, recorrido %, liquidez, y los dos listados de Bollinger.
+  SAN MARINO y SAINT MARINO DÓLAR: los tres listados del MACD (histograma, ruedas, Vortex, operable, monto del día). Adjunto: el informe completo en JSON.
+- **Puesta en marcha** (Settings → Secrets and variables → Actions → *New repository secret*):
+  - `GMAIL_USUARIO`: la dirección de Gmail (manda y recibe: el mail va a la misma cuenta).
+  - `GMAIL_CLAVE_APP`: una *contraseña de aplicación* de esa cuenta (myaccount.google.com/apppasswords; exige la verificación en dos pasos).
+    No es la contraseña de Gmail y se puede revocar sola sin tocar la cuenta.
+  Sin esos dos secretos no se manda nada y todo funciona como antes.
+- **Límite real**: quien tenga acceso a ese Gmail ve las listas sin la clave. La contraseña de aplicación solo sirve para mandar/leer mail de esa cuenta: si se filtra, se revoca.
+
 ## Cómo funciona el horario
 GitHub atrasa los trabajos programados (a veces 30 min o más). Por eso el workflow arranca ~30 min antes (11:30 y 15:20, hora
 Argentina) y `generar.py --esperar` espera hasta las 12:00 / 15:50 exactas medidas con `reloj.py`. Si GitHub llega más tarde,
