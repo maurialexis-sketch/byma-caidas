@@ -8,6 +8,7 @@ Herramienta de análisis de acciones y CEDEARs de BYMA en pesos. Corre en GitHub
 - **No bajar un filtro para llenar una lista.** Si nada cumple, la página lo dice.
 - **Nunca pedir ni escribir la clave de acceso en el chat, en el código, en commits ni en logs.** Vive solo en el secreto `CLAVE_ACCESO` de GitHub. No imprimir tickers ni resultados de los informes en los logs de Actions (el repositorio es público; el contenido de los informes está cifrado a propósito).
 - No subir informes descifrados ni archivos de prueba (`--solo-claro`) al repositorio.
+- La copia en claro por mail (`correo.py`, secretos `GMAIL_USUARIO` y `GMAIL_CLAVE_APP`) sale **solo** por mail: nunca escribirla en el repositorio ni en los logs; si falla, se avisa con el tipo de error y la corrida sigue.
 - Las cifras y los nombres de papeles de los informes son datos de BYMA con ~20 min de atraso; BYMA entrega como máximo ~2 años de histórico.
 
 ## Cómo está armado
@@ -22,7 +23,7 @@ Herramienta de análisis de acciones y CEDEARs de BYMA en pesos. Corre en GitHub
 
 ## Antes de dar algo por terminado
 1. Correr **todas** las pruebas, una por una (`python <nombre>.py`):
-   `tests_publicar`, `tests_indicadores`, `tests_parametros`, `tests_bollinger`, `tests_escalonada`, `tests_informe`, `tests_backtest`, `tests_ruptura`, `tests_indices`, `tests_sectores`, `tests_macd`, `tests_sanmarino_bt`, `tests_dolar`, `tests_respaldo` y `tests`. Deben pasar todas.
+   `tests_publicar`, `tests_indicadores`, `tests_parametros`, `tests_bollinger`, `tests_escalonada`, `tests_informe`, `tests_backtest`, `tests_ruptura`, `tests_indices`, `tests_sectores`, `tests_macd`, `tests_sanmarino_bt`, `tests_dolar`, `tests_respaldo`, `tests_correo` y `tests`. Deben pasar todas.
 2. Si se toca `docs/index.html`, revisar que el JS no tenga errores de sintaxis y que se vea bien en pantalla de celular.
 3. Si se agrega un parámetro editable: `parametros.py` es la fuente; la página repite sus valores y una prueba verifica que coincidan. GitHub permite **10 entradas como máximo** en un workflow manual (en el informe de candidatos ya están usadas: se agrupan en `bb_otros`; en `sanmarino.yml` también son 10: para agregar otra hay que agrupar).
 4. Actualizar el README con lo que cambió y por qué.

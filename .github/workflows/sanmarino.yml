@@ -85,9 +85,12 @@ jobs:
           python tests_indices.py
           python tests_sectores.py
           python tests_respaldo.py
+          python tests_correo.py
       - name: San Marino (baja unos 680 papeles de BYMA, tarda unos minutos)
         env:
           CLAVE_ACCESO: ${{ secrets.CLAVE_ACCESO }}
+          GMAIL_USUARIO: ${{ secrets.GMAIL_USUARIO }}       # copia en claro por mail (correo.py); si no están cargados, no se manda
+          GMAIL_CLAVE_APP: ${{ secrets.GMAIL_CLAVE_APP }}
           EVENTO: ${{ github.event_name }}
           P_RAPIDO: ${{ inputs.rapido }}
           P_LENTO: ${{ inputs.lento }}

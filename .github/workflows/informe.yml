@@ -90,9 +90,12 @@ jobs:
           python tests_backtest.py
           python tests_ruptura.py
           python tests_respaldo.py
+          python tests_correo.py
       - name: Informe de candidatos (baja unos 680 papeles de BYMA, tarda unos minutos)
         env:
           CLAVE_ACCESO: ${{ secrets.CLAVE_ACCESO }}
+          GMAIL_USUARIO: ${{ secrets.GMAIL_USUARIO }}       # copia en claro por mail (correo.py); si no están cargados, no se manda
+          GMAIL_CLAVE_APP: ${{ secrets.GMAIL_CLAVE_APP }}
           EVENTO: ${{ github.event_name }}
           P_PISO: ${{ inputs.piso }}
           P_MEDIA: ${{ inputs.media }}

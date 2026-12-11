@@ -1,0 +1,135 @@
+"""
+correo.py — Copia EN CLARO de cada informe (CANDIDATOS, SAN MARINO, SAINT MARINO DÓLAR) por mail, para leerla en el Gmail del dueño.
+
+El repositorio es público y los informes se publican cifrados a propósito. Esta copia va SOLO por mail: nunca se escribe en el repositorio ni se imprime en los logs de Actions
+(un fallo se informa con el tipo de error, sin el contenido). Si los secretos no están cargados, no se envía nada y la corrida sigue igual.
+
+Secretos de GitHub (Settings → Secrets and variables → Actions):
+    GMAIL_USUARIO     la dirección de Gmail (manda y recibe: el mail va a la misma cuenta)
+    GMAIL_CLAVE_APP   una contraseña de aplicación de esa cuenta (16 letras; no es la contraseña de Gmail)
+
+Asunto fijo, para encontrarlo con una búsqueda:  Caídas BYMA | <Sistema> | AAAA-MM-DD   (la fecha es la de la rueda informada; un salteo agrega «| SALTEADO»).
+Cuerpo: texto con una fila por papel, columnas separadas por « | ». Adjunto: el informe completo en JSON (lo mismo que se cifra).
+"""
+import json, os, smtplib, ssl
+from email.message import EmailMessage
+
+SERVIDOR, PUERTO = "smtp.gmail.com", 465
+SISTEMAS = {"informe": "Candidatos", "sanmarino": "San Marino", "sanmarinodolar": "Saint Marino Dolar"}
+BUFFER_STOP = 0.01                       # el mismo de informe.py (stop = soporte − 1% en RUPTURA y REBOTE; en BOLLINGER el stop es la banda inferior)
+
+
+def asunto(out):
+    sistema = SISTEMAS.get(out.get("funcion"), out.get("funcion") or "?")
+    fecha = out.get("fecha_datos") or (out.get("generado") or "")[:10] or "sin-fecha"
+    return f"Caídas BYMA | {sistema} | {fecha}" + (" | SALTEADO" if out.get("salteado") else "")
+
+
+def _n(x, dec=2):
+    """Número para la tabla: vacío si no hay dato, sin decimales de más."""
+    if x is None:
+        return "-"
+    if isinstance(x, bool):
+        return "si" if x else "no"
+    if isinstance(x, (int, float)):
+        return f"{x:.{dec}f}".rstrip("0").rstrip(".") if isinstance(x, float) else str(x)
+    return str(x)
+
+
+def _tabla(titulo, columnas, filas, vacio):
+    lineas = [f"{titulo} ({len(filas)})"]
+    if not filas:
+        return lineas + [vacio or "Ninguno.", ""]
+    lineas.append(" | ".join(c for c, _ in columnas))
+    for f in filas:
+        lineas.append(" | ".join(_n(g(f)) for _, g in columnas))
+    return lineas + [""]
+
+
+def stop_candidato(c):
+    s = c.get("soporte")
+    if s is None:
+        return None
+    return s if c.get("senal") == "BOLLINGER" else s * (1 - BUFFER_STOP)
+
+
+def _cuerpo_candidatos(out):
+    col = [("papel", lambda c: c["ticker"]), ("señal", lambda c: c.get("senal")), ("precio (entrada al cierre)", lambda c: c.get("precio")),
+           ("soporte", lambda c: c.get("soporte")), ("objetivo (resistencia)", lambda c: c.get("resistencia")), ("stop", stop_candidato),
+           ("R/B", lambda c: c.get("rr")), ("recorrido %", lambda c: c.get("recorrido_pct")), ("liquidez prom. 5 ruedas (M$)", lambda c: c.get("monto_millones")),
+           ("empresa", lambda c: c.get("empresa"))]
+    lineas = _tabla("CANDIDATOS", col, out.get("candidatos") or [], out.get("mensaje"))
+    if out.get("mas_candidatos"):
+        lineas.insert(-1, f"(+{out['mas_candidatos']} que cumplen todo y quedaron fuera del tope)")
+    lb = out.get("listas_bollinger") or {}
+    colb = [("papel", lambda f: f["ticker"]), ("precio", lambda f: f.get("precio")), ("operable", lambda f: f.get("operable")),
+            ("liquidez prom. 5 ruedas (M$)", lambda f: f.get("monto5_millones")), ("empresa", lambda f: f.get("empresa"))]
+    lineas += _tabla("BOLLINGER CEDEARs, listado 1 (en caída)", colb, lb.get("lista1") or [], None)
+    lineas += _tabla("BOLLINGER CEDEARs, listado 2 (giro confirmado)", colb, lb.get("lista2") or [], None)
+    return lineas
+
+
+def _cuerpo_macd(out):
+    usd = out.get("funcion") == "sanmarinodolar"
+    monto = "operado hoy (miles US$)" if usd else "operado hoy (M$)"
+    m = (lambda f: None if f.get("monto_dia_millones") is None else f["monto_dia_millones"] * 1000) if usd else (lambda f: f.get("monto_dia_millones"))
+    base = [("papel", lambda f: f["ticker"]), ("precio", lambda f: f.get("precio")), ("histograma % precio", lambda f: f.get("hist_pct"))]
+    fin = [("vortex alcista", lambda f: f.get("vortex_alcista")), ("operable", lambda f: f.get("operable")), (monto, m), ("empresa", lambda f: f.get("empresa"))]
+    if usd:
+        fin.insert(-1, ("línea D", lambda f: f.get("linea_d")))
+    l1 = base + [("ruedas con histograma subiendo", lambda f: f.get("dias_subiendo")), ("ruedas estimadas al cruce", lambda f: f.get("ruedas_al_cruce"))] + fin
+    l23 = base + [("ruedas desde el cruce", lambda f: f.get("ruedas_desde_cruce"))] + fin
+    lineas = _tabla("LISTADO 1, a punto de cruzar", l1, out.get("lista") or [], out.get("mensaje"))
+    lineas += _tabla("LISTADO 2, despegó", l23, out.get("lista2") or [], out.get("mensaje2"))
+    if "lista3" in out:
+        lineas += _tabla("LISTADO 3, en curso", l23, out.get("lista3") or [], out.get("mensaje3"))
+    return lineas
+
+
+def cuerpo(out):
+    sistema = SISTEMAS.get(out.get("funcion"), out.get("funcion"))
+    cab = [f"Caídas BYMA — {sistema} — rueda del {out.get('fecha_datos') or '-'}",
+           f"Generado {out.get('generado') or '-'} (corrida {(out.get('contexto') or {}).get('origen') or '-'}).", ""]
+    if out.get("salteado"):
+        return "\n".join(cab + ["SALTEADO: hoy no hay listas.", f"Motivo: {out.get('motivo')}", ""])
+    if out.get("aviso"):
+        cab += [out["aviso"], ""]
+    lineas = _cuerpo_candidatos(out) if out.get("funcion") == "informe" else _cuerpo_macd(out)
+    avisos = out.get("avisos") or []
+    if avisos:
+        lineas += ["AVISOS"] + [f"- {a}" for a in avisos] + [""]
+    lineas += ["El informe completo va adjunto en JSON (es lo mismo que se publica cifrado)."]
+    return "\n".join(cab + lineas)
+
+
+def armar_mensaje(out, usuario):
+    msg = EmailMessage()
+    msg["Subject"] = asunto(out)
+    msg["From"] = usuario
+    msg["To"] = usuario
+    msg.set_content(cuerpo(out))
+    nombre = f"{out.get('funcion') or 'informe'}-{out.get('fecha_datos') or 'sin-fecha'}.json"
+    msg.add_attachment(json.dumps(out, ensure_ascii=False, indent=1).encode("utf-8"), maintype="application", subtype="json", filename=nombre)
+    return msg
+
+
+def enviar(out, log=print, entorno=None, smtp=None):
+    """Manda la copia en claro de 'out'. Devuelve True si salió. Nunca levanta excepción ni escribe el contenido en el log.
+    'smtp' (solo pruebas): fábrica que reemplaza a smtplib.SMTP_SSL."""
+    entorno = os.environ if entorno is None else entorno
+    usuario, clave_app = entorno.get("GMAIL_USUARIO", "").strip(), entorno.get("GMAIL_CLAVE_APP", "").replace(" ", "")
+    if not usuario or not clave_app:
+        log("Correo: GMAIL_USUARIO / GMAIL_CLAVE_APP no están cargados; no se manda la copia por mail.")
+        return False
+    try:
+        msg = armar_mensaje(out, usuario)
+        fabrica = smtp or (lambda: smtplib.SMTP_SSL(SERVIDOR, PUERTO, context=ssl.create_default_context(), timeout=60))
+        with fabrica() as s:
+            s.login(usuario, clave_app)
+            s.send_message(msg)
+    except Exception as ex:                                               # el mail es una copia: si falla, el informe ya quedó guardado cifrado
+        codigo = getattr(ex, "smtp_code", None)
+        print(f"::warning title=Correo::No se pudo mandar la copia por mail ({type(ex).__name__}{f' {codigo}' if codigo else ''}).")
+        return False
+    log("Correo: copia en claro enviada.")
+    return True

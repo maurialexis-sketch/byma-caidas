@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta
 import requests
 
 import backtest as bt
-import config, conector, generar, generar_backtest as gb, indicadores, indices, informe, parametros, reloj, sectores
+import config, conector, correo, generar, generar_backtest as gb, indicadores, indices, informe, parametros, reloj, sectores
 
 HORA_APERTURA = (11, 0)           # antes de esta hora no hay rueda en curso: una corrida programada que llegó de madrugada (tarde) todavía puede informar la rueda anterior
 HORA_CIERRE_COMPLETO = (17, 30)   # a partir de esta hora la vela del día ya está completa; antes, la de hoy puede venir a medias y no se usa
@@ -277,6 +277,7 @@ def main():
                 json.dump(out, f, ensure_ascii=False, indent=1)
         else:
             gb.log("Guardado cifrado (aviso de informe salteado): docs/data/" + generar.guardar("informe", out, generar.derivar(clave, generar.cargar_meta()), etiqueta="SALTEADO"))
+            correo.enviar(out, gb.log)
 
     rel = reloj.Reloj()
     conector.RELOJ = rel.epoch
@@ -371,6 +372,7 @@ def main():
     else:
         archivo = generar.guardar("informe", out, generar.derivar(clave, generar.cargar_meta()))
         gb.log(f"Guardado cifrado: docs/data/{archivo}")
+        correo.enviar(out, gb.log)                                    # copia en claro SOLO por mail (ver correo.py); nunca al repositorio ni al log
         if cambios or not os.path.exists(a.parametros):
             parametros.guardar(valores, a.parametros)
             gb.log(f"Parámetros guardados para la próxima corrida en {os.path.basename(a.parametros)}.")
