@@ -2,7 +2,7 @@
  "macd_rapido": 12,
  "macd_lento": 26,
  "macd_senal": 9,
- "macd_dias": 10,
+ "macd_dias": 2,
  "macd_dist_pct": 0.2,
  "macd_bajo_cero": 0,
  "dolar_piso_miles": 100,
