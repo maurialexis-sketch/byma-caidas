@@ -1,6 +1,6 @@
 """Pruebas de la fuente de respaldo de datos (data912 + Yahoo) y de su conexión con el conector y los generadores (sin red):  python tests_respaldo.py"""
 import ast, os, unittest
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 import requests
@@ -148,6 +148,37 @@ class ConexionConElConector(unittest.TestCase):
             with self.assertRaises(requests.ConnectionError):
                 conector.universo()
         self.assertEqual(conector.FUENTE, "byma")
+
+
+class VelaDelPanelSoloConRueda(unittest.TestCase):
+    """El panel fuera de rueda (fin de semana, madrugada) muestra la rueda anterior: no se pega como vela de hoy."""
+    VIERNES = {"t": [int(datetime(2026, 12, 11, tzinfo=timezone(timedelta(hours=-3))).timestamp())], "o": [10], "h": [11], "l": [9], "c": [10.5], "v": [100], "s": "ok"}
+
+    def setUp(self):
+        self.guardado = (conector.FUENTE, conector.CORTE_TS, dict(conector.VELA_PANEL), conector.RELOJ)
+        conector.FUENTE = "byma"; conector.CORTE_TS = None
+        conector.VELA_PANEL.clear(); conector.VELA_PANEL["AAA"] = {"o": 10, "h": 11, "l": 9, "c": 10.5, "v": 100}
+
+    def tearDown(self):
+        conector.FUENTE, conector.CORTE_TS, _, conector.RELOJ = self.guardado
+        conector.VELA_PANEL.clear(); conector.VELA_PANEL.update(self.guardado[2])
+
+    def velas(self, y, m, d, hh, mm):
+        ahora = datetime(y, m, d, hh, mm, tzinfo=timezone(timedelta(hours=-3))).timestamp()
+        conector.RELOJ = lambda: ahora
+        resp = mock.Mock(); resp.json.return_value = self.VIERNES
+        with mock.patch.object(conector, "_get", return_value=resp), mock.patch.object(conector.time, "time", return_value=ahora):
+            return conector.get_daily_ohlc("AAA", 30)
+
+    def test_sabado_no_duplica_el_viernes(self):
+        self.assertEqual(len(self.velas(2026, 12, 12, 0, 38)), 1)
+
+    def test_madrugada_de_dia_habil_no_duplica_la_rueda_anterior(self):
+        self.assertEqual(len(self.velas(2026, 12, 14, 8, 0)), 1)
+
+    def test_dia_habil_con_rueda_si_agrega_la_vela_del_panel(self):
+        v = self.velas(2026, 12, 14, 18, 30)
+        self.assertEqual(len(v), 2); self.assertTrue(v[-1]["panel"])
 
 
 class AvisoEnElInforme(unittest.TestCase):

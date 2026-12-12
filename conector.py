@@ -86,9 +86,17 @@ def get_daily_ohlc(symbol, dias=DIAS):
     # BYMA publica la vela diaria en el histórico recién un rato después del cierre: mientras tanto
     # se arma la vela de hoy con el panel (apertura, máx, mín, cierre, volumen) para no mezclar días.
     hoy = hoy_ts()
-    if CORTE_TS is None and symbol in VELA_PANEL and bars and bars[-1]["t"] < hoy:
+    if CORTE_TS is None and symbol in VELA_PANEL and bars and bars[-1]["t"] < hoy and hubo_rueda_hoy():
         bars.append({"t": hoy, **VELA_PANEL[symbol], "panel": True})
     return bars
+
+APERTURA_AR = (11, 0)   # antes de esta hora (o un sábado o domingo) el panel todavía muestra el cierre de la rueda ANTERIOR
+
+def hubo_rueda_hoy(ahora=None):
+    """Día hábil (hora Argentina) con la rueda ya abierta. Si no, lo que trae el panel es la rueda anterior: pegarlo como vela de hoy
+    duplicaría esa rueda con la fecha de hoy (pasaba con las corridas a mano del fin de semana o de madrugada)."""
+    g = time.gmtime((RELOJ() if ahora is None else ahora) - 3 * 3600)
+    return g.tm_wday < 5 and (g.tm_hour, g.tm_min) >= APERTURA_AR
 
 def hoy_ts():
     """Timestamp de hoy 00:00 hora Argentina (así fecha BYMA las velas diarias)."""
