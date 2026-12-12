@@ -5,7 +5,7 @@
  "macd_dias": 2,
  "macd_dist_pct": 0.2,
  "macd_bajo_cero": 0,
- "dolar_piso_miles": 100,
+ "dolar_piso_miles": 20,
  "macd2_dist_pct": 2.0,
  "macd2_ruedas": 3,
  "vortex_exigir": 1
