@@ -56,8 +56,9 @@ El botón del pie de la página ("Correr ahora") abre GitHub para lanzar una cor
   La página lo muestra y avisa si el atraso es anormal (más de 45 min).
 - **No hay botón "ejecutar" propio**: una página estática no puede correr Python. "Correr ahora" lanza el workflow en GitHub.
 - **Feriados**: sin calendario. Se avisa si el cierre previo del panel no coincide con el histórico en la mayoría de los papeles.
-- **Vela del panel solo con rueda abierta**: el conector agrega la vela de hoy armada con el panel de BYMA solo en día hábil y desde las 11:00. Antes (fin de semana o
-  madrugada) el panel muestra el cierre de la rueda anterior, y pegarlo con la fecha de hoy duplicaba esa rueda. En un feriado entre semana puede seguir pasando.
+- **Fecha de la vela del panel**: el conector agrega la vela armada con el panel de BYMA con la fecha de la rueda que muestra: hoy en día hábil
+  desde las 11:00; si no (fin de semana o madrugada), la última rueda hábil anterior. Si el histórico ya trae esa rueda, no se agrega (no se duplica).
+  En un feriado entre semana el panel puede quedar fechado mal.
 - **GitHub pausa los programados** si el repositorio está 60 días sin actividad (cada informe es un commit, lo que ayuda,
   pero no está garantizado). Si llega el aviso, se reactiva desde Actions.
 - BYMA limita el ritmo (503 intermitentes, más desde la nube): 3 papeles en paralelo con reintentos.
