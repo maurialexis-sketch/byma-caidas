@@ -174,7 +174,20 @@ class VelaDelPanelSoloConRueda(unittest.TestCase):
         self.assertEqual(len(self.velas(2026, 12, 12, 0, 38)), 1)
 
     def test_madrugada_de_dia_habil_no_duplica_la_rueda_anterior(self):
-        self.assertEqual(len(self.velas(2026, 12, 14, 8, 0)), 1)
+        self.assertEqual(len(self.velas(2026, 12, 12, 9, 0)), 1)
+
+    def test_sabado_con_el_historico_atrasado_agrega_el_viernes_con_su_fecha(self):
+        jueves = dict(self.VIERNES, t=[self.VIERNES["t"][0] - 86400])
+        ahora = datetime(2026, 12, 12, 3, 8, tzinfo=timezone(timedelta(hours=-3))).timestamp()
+        conector.RELOJ = lambda: ahora
+        resp = mock.Mock(); resp.json.return_value = jueves
+        with mock.patch.object(conector, "_get", return_value=resp), mock.patch.object(conector.time, "time", return_value=ahora):
+            v = conector.get_daily_ohlc("AAA", 30)
+        self.assertEqual(len(v), 2); self.assertEqual(v[-1]["t"], self.VIERNES["t"][0])
+
+    def test_lunes_antes_de_abrir_la_vela_del_panel_es_del_viernes(self):
+        lunes = datetime(2026, 12, 14, 8, 0, tzinfo=timezone(timedelta(hours=-3))).timestamp()
+        self.assertEqual(conector.fecha_rueda_panel(lunes), self.VIERNES["t"][0])
 
     def test_dia_habil_con_rueda_si_agrega_la_vela_del_panel(self):
         v = self.velas(2026, 12, 14, 18, 30)
