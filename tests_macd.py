@@ -123,6 +123,50 @@ class Condiciones(unittest.TestCase):
         s = macd.serie(A_PUNTO, 12, 26, 9)
         self.assertAlmostEqual(e["ruedas_al_cruce"], -s["hist"][-1] / (s["hist"][-1] - s["hist"][-2]), places=9)
 
+    def test_acercamiento_promedio_de_3_ruedas_a_mano(self):
+        e = macd.estado(A_PUNTO, P)
+        h = macd.serie(A_PUNTO, 12, 26, 9)["hist"]
+        vel = (h[-1] - h[-4]) / 3                                                                # promedio de las 3 últimas subidas del histograma
+        self.assertEqual(e["vel_prom_ruedas"], 3)
+        self.assertAlmostEqual(e["vel_prom_pct"], vel / A_PUNTO[-1] * 100, places=9)
+        self.assertGreater(e["vel_prom_pct"], 0)                                                 # se acerca al cruce desde abajo
+        self.assertAlmostEqual(e["ruedas_al_cruce_prom"], -h[-1] / vel, places=9)
+
+    def test_un_salto_grande_no_mueve_tanto_el_promedio(self):
+        # caso como el de NKE: el histograma casi quieto 3 ruedas y un salto el último día. El último salto da pocas ruedas al cruce; el promedio, muchas más.
+        hist = [-0.29, -0.37, -0.36, -0.25]
+        vel = (hist[-1] - hist[0]) / 3
+        self.assertAlmostEqual(-hist[-1] / (hist[-1] - hist[-2]), 2.27, places=2)
+        self.assertAlmostEqual(-hist[-1] / vel, 18.75, places=2)
+        e = macd.estado(A_PUNTO, P)
+        self.assertGreater(e["ruedas_al_cruce_prom"], 0)
+
+    def test_si_en_promedio_no_se_acerca_no_hay_estimado(self):
+        for t in range(macd.ruedas_minimas(P), len(ONDA)):
+            e = macd.estado(ONDA[:t + 1], P)
+            if e["vel_prom_pct"] is not None and e["vel_prom_pct"] <= 0 or not e["debajo"]:
+                self.assertIsNone(e["ruedas_al_cruce_prom"], t)
+            elif e["debajo"]:
+                self.assertGreater(e["ruedas_al_cruce_prom"], 0, t)
+
+    def test_la_cantidad_de_ruedas_del_promedio_es_un_parametro(self):
+        e = macd.estado(A_PUNTO, dict(P, velocidad_ruedas=5))
+        h = macd.serie(A_PUNTO, 12, 26, 9)["hist"]
+        self.assertEqual(e["vel_prom_ruedas"], 5)
+        self.assertAlmostEqual(e["vel_prom_pct"], (h[-1] - h[-6]) / 5 / A_PUNTO[-1] * 100, places=9)
+
+    def test_config_rechaza_velocidad_invalida(self):
+        with open(os.path.join(AQUI, "config_macd.json"), encoding="utf-8") as fh:
+            c = json.load(fh)
+        for malo in (0, -1, 2.5, True, None):
+            with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tmp:
+                json.dump(dict(c, velocidad_ruedas=malo), tmp)
+            try:
+                with self.assertRaises(ValueError):
+                    macd.cargar(tmp.name)
+            finally:
+                os.remove(tmp.name)
+
 
 def papel(ticker, cierres, tipo="cedear", v=5e7, fin=datetime(2026, 10, 13).date()):
     ini = fin - timedelta(days=len(cierres) - 1)

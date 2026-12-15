@@ -1110,6 +1110,12 @@ function lineaMontoSM(f){
 function vortexSM(f){
   if(f.vi_mas==null)return "<span>Vortex: sin dato</span>";
   return "<span>Vortex VI+ <b>"+fnu(f.vi_mas,2)+"</b> / VI− <b>"+fnu(f.vi_menos,2)+"</b> · <b>"+(f.vortex_alcista?"confirma ✓":"todavía no confirma")+"</b>"+(f.vortex_alcista&&f.vortex_ruedas?" ("+f.vortex_ruedas+(f.vortex_ruedas===1?" rueda":" ruedas")+" seguidas)":"")+"</span>"}
+function velSM(f){   // acercamiento promedio al cruce (listado 1; los informes anteriores no lo traen: no se dibuja)
+  if(!("vel_prom_pct" in f))return "";
+  var n=f.vel_prom_ruedas||3;
+  if(f.vel_prom_pct==null)return "<div class=\"det\"><span>Acercamiento promedio ("+n+" ruedas): <b style=\"color:var(--muted)\">sin datos</b></span></div>";
+  return "<div class=\"det\"><span>Acercamiento promedio ("+n+" ruedas) <b>"+fpc(f.vel_prom_pct,3)+"</b> del precio por rueda</span><span>"+
+    (f.ruedas_al_cruce_prom!=null?"A ese ritmo, cruce en <b>~"+fnu(f.ruedas_al_cruce_prom,1)+" ruedas</b>":"<b>a ese ritmo no se acerca</b>")+"</span></div>"}
 function vx2(c){return !!c.vortex_exigir}
 function tarjetaSM2(f){
   var otras=f.otras_lineas&&f.otras_lineas.length?"<span>otras líneas: "+esc(f.otras_lineas.join(", "))+"</span>":"";
@@ -1130,7 +1136,8 @@ function tarjetaSM(f){
     "<div class=\"caida\">a "+fnu(Math.abs(f.hist_pct),2)+"%</div></div>"+
     lineaEmpresaSM(f,otras)+
     "<div class=\"det\"><span>Precio <b>"+(MODO_USD?"US$ ":"")+fp.format(f.precio)+"</b></span><span>MACD <b>"+fs.format(f.macd)+"</b></span><span>Señal <b>"+fs.format(f.senal)+"</b></span><span>MACD <b>"+(f.bajo_cero?"bajo":"sobre")+" cero</b></span></div>"+
-    "<div class=\"det\"><span>Histograma subiendo <b>"+f.dias_subiendo+(f.dias_subiendo===1?" rueda":" ruedas")+"</b></span>"+(f.ruedas_al_cruce!=null?"<span>Cruce estimado en <b>~"+fnu(f.ruedas_al_cruce,1)+" ruedas</b></span>":"")+"</div>"+
+    "<div class=\"det\"><span>Histograma subiendo <b>"+f.dias_subiendo+(f.dias_subiendo===1?" rueda":" ruedas")+"</b></span>"+(f.ruedas_al_cruce!=null?"<span>Cruce estimado en <b>~"+fnu(f.ruedas_al_cruce,1)+" ruedas</b> <small>(último salto)</small></span>":"")+"</div>"+
+    velSM(f)+
     "<div class=\"det\">"+vortexSM(f)+"</div>"+
     oscHTML(f)+
     lineaMontoSM(f)+
@@ -1216,6 +1223,7 @@ function pintarSanMarino(r,entrada){
       "<li><b>Datos</b> al cierre del "+dmy2(r.fecha_datos)+" (última rueda cerrada), CEDEARs en pesos, sobre el cierre ajustado por splits. Los precios de BYMA tienen unos 20 minutos de atraso.</li>")+
     "<li><b>MACD</b> = "+esc(c.macd)+" (medias exponenciales); <b>señal</b> = "+esc(c.senal)+"; <b>histograma</b> = MACD − señal. Es el cálculo estándar (el de Yahoo Finance y TradingView): la primera media es la simple de los primeros cierres.</li>"+
     "<li><b>A punto de cruzar hacia arriba</b>: el histograma es negativo (la negra está debajo de la roja), subió "+c.dias+" ruedas seguidas hasta hoy y la distancia entre las dos líneas es de "+fnu(c.dist_pct,2)+"% del precio o menos. Si ya la cruzó, no entra.</li>"+
+    (c.velocidad_ruedas?"<li><b>Cruce estimado</b> (solo información, no filtra): «último salto» = lo que falta ÷ lo que se acercó hoy; depende de una sola rueda y puede exagerar. «Acercamiento promedio» = cuánto subió el histograma por rueda, en promedio, en las últimas "+c.velocidad_ruedas+" ruedas (en % del precio), y las ruedas al cruce a ese ritmo. Si los dos dicen cosas muy distintas, el acercamiento de hoy fue un salto aislado.</li>":"")+
     (r.lista2&&c.dist2_pct!=null?"<li><b>Listado 2, «despegó»</b>: el histograma es positivo (el MACD está por encima de la señal), el cruce hacia arriba ocurrió hace "+c.ruedas_cruce+(c.ruedas_cruce===1?" rueda":" ruedas")+" o menos (0 = hoy; si siempre estuvo arriba, sin cruce a la vista, no entra), el histograma de hoy es mayor que el de ayer y la separación es de "+fnu(c.dist2_pct,2)+"% del precio o menos: el punto de entrada está cerca del cruce, no lejos.</li>"+
       "<li><b>Vortex</b> (período "+c.vortex_periodo+"): VI+ = Σ|máximo de hoy − mínimo de ayer| ÷ Σ rango verdadero; VI− = Σ|mínimo de hoy − máximo de ayer| ÷ Σ rango verdadero, sobre las últimas "+c.vortex_periodo+" ruedas. VI+ por encima de VI− = fuerza alcista, que es lo que «confirma» el cruce del MACD. "+(vx2(c)?"En el listado 2 es una condición. ":"En el listado 2 se muestra pero no se exige. ")+"En el listado 1 es solo informativo: todavía no hay cruce que confirmar.</li>":"")+
     reglaOsc(c.osciladores,MODO_USD?"máximos, mínimos y cierres del gráfico de Nueva York en US$":"máximos, mínimos y cierres ajustados en pesos")+

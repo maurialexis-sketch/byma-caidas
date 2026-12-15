@@ -46,6 +46,8 @@ def _filas(lista):
     filas = [{k: (r2(v) if isinstance(v, float) else ([r2(x) for x in v] if k == "hist_pct_ult" else v)) for k, v in f.items()} for f in lista]
     for f in filas:
         f["ruedas_al_cruce"] = None if f["ruedas_al_cruce"] is None else round(f["ruedas_al_cruce"], 1)
+        if f.get("ruedas_al_cruce_prom") is not None:
+            f["ruedas_al_cruce_prom"] = round(f["ruedas_al_cruce_prom"], 1)
     return filas
 
 
@@ -67,7 +69,7 @@ def armar(res, vara, fecha_datos, universo, rel, avisos, datos, valores, origen,
             "parametros": {**pm.descripcion(valores), "cambios": cambios},
             "criterios": {"macd": f"EMA {p['rapido']} − EMA {p['lento']}", "senal": f"EMA {p['senal']} del MACD", "dias": p["dias"], "dist_pct": p["dist_pct"], "bajo_cero": p["bajo_cero"],
                           "ruedas_minimas": macd.ruedas_minimas(p), "dist2_pct": p["dist2_pct"], "ruedas_cruce": p["ruedas_cruce"], "vortex_exigir": p["vortex_exigir"], "vortex_periodo": p["vortex_periodo"],
-                          "osciladores": osciladores.publico()},
+                          "velocidad_ruedas": macd.cargar()["velocidad_ruedas"], "osciladores": osciladores.publico()},
             "contexto": {"hora_mercado": rel.ahora().isoformat(timespec="seconds"), "fuente_hora": rel.fuente, "origen": origen, "advertencias": []}}
 
 
