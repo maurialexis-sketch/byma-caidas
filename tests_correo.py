@@ -17,7 +17,7 @@ def candidatos(**extra):
 
 
 def macd(funcion="sanmarino"):
-    fila = {"ticker": "QQQ1", "precio": 30.0, "hist_pct": -0.2, "dias_subiendo": 3, "ruedas_al_cruce": 1.5, "ruedas_desde_cruce": None, "vortex_alcista": True,
+    fila = {"ticker": "QQQ1", "precio": 30.0, "hist_pct": -0.2, "dias_subiendo": 3, "ruedas_al_cruce": 1.5, "vel_prom_pct": 0.01, "ruedas_al_cruce_prom": 12.5, "ruedas_desde_cruce": None, "vortex_alcista": True,
             "operable": False, "monto_dia_millones": 0.25, "empresa": "Cuatro", "linea_d": "QQQ1D"}
     return {"funcion": funcion, "fecha_datos": "2026-12-10", "generado": "2026-12-11T08:05:00-03:00", "contexto": {"origen": "programada"},
             "lista": [fila], "lista2": [], "mensaje2": "Hoy ninguno despegó", "lista3": [{**fila, "ruedas_desde_cruce": 4}], "avisos": []}
@@ -76,7 +76,7 @@ class Cuerpo(unittest.TestCase):
         for f in ("sanmarino", "sanmarinodolar"):
             m = macd(f)
             m["lista"][0].update({"williams_r": -50.0, "williams_r_lectura": "neutral", "ultimate_osc": 71.2, "ultimate_osc_lectura": "sobrecompra"})
-            self.assertIn("QQQ1 | 30 | -0.2 | 3 | 1.5 | -50 neutral | 71.2 sobrecompra |", correo.cuerpo(m))
+            self.assertIn("QQQ1 | 30 | -0.2 | 3 | 1.5 | 0.01 | 12.5 | -50 neutral | 71.2 sobrecompra |", correo.cuerpo(m))
 
     def test_sin_candidatos_dice_el_mensaje_de_la_pagina(self):
         c = correo.cuerpo(candidatos(candidatos=[], mensaje="Hoy ningún papel cumple todos los filtros"))

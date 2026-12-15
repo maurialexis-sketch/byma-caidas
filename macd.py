@@ -15,6 +15,9 @@ Los períodos y los demás valores de fábrica están en config_macd.json (no en
   3. cerca    : la distancia entre las dos líneas, |MACD − señal|, es como máximo 'macd_dist_pct' % del precio (en % para que sirva igual en papeles de precios distintos).
   4. bajo cero (opcional, apagado de fábrica): el MACD también está por debajo de cero.
 Informativo (no filtra): ruedas estimadas hasta el cruce, = |histograma| ÷ (cuánto subió el histograma hoy), suponiendo que siga igual. Es una extrapolación, no una predicción.
+Informativo (no filtra), más estable que el anterior porque no depende de un solo salto: ACERCAMIENTO PROMEDIO = cuánto subió el histograma por rueda, en promedio, en las últimas
+'velocidad_ruedas' (3) ruedas = (histograma de hoy − histograma de hace n ruedas) ÷ n, en % del precio de hoy ('vel_prom_pct'; positivo = se acerca al cruce desde abajo), y las ruedas
+estimadas al cruce a ese ritmo ('ruedas_al_cruce_prom' = |histograma| ÷ acercamiento promedio; vacío si el promedio no se acerca).
 
 LISTADO 2 — «DESPEGÓ» (el MACD ya cruzó hacia arriba la señal, y recién): última rueda cerrada, todo a la vez:
   1. arriba     : histograma > 0 (el MACD está por encima de la señal).
@@ -52,7 +55,7 @@ def cargar(ruta=None):
             raise ValueError(f"{nombre}: 'distancia_max_pct' tiene que ser un número > 0")
         if not isinstance(c.get("exigir_bajo_cero"), bool):
             raise ValueError(f"{nombre}: 'exigir_bajo_cero' tiene que ser true o false")
-        for k in ("cruce2_ruedas", "vortex_periodo"):
+        for k in ("cruce2_ruedas", "vortex_periodo", "velocidad_ruedas"):
             if not isinstance(c.get(k), int) or isinstance(c.get(k), bool) or c[k] < 1:
                 raise ValueError(f"{nombre}: '{k}' tiene que ser un entero >= 1")
         if not isinstance(c.get("cruce2_distancia_max_pct"), (int, float)) or c["cruce2_distancia_max_pct"] <= 0:
@@ -140,10 +143,20 @@ def estado(cierres, p):
     return estado_en(serie(cierres, p["rapido"], p["lento"], p["senal"]), cierres, len(cierres) - 1, p)
 
 
+_VEL = []
+
+
+def _velocidad_ruedas():
+    """'velocidad_ruedas' de config_macd.json, leído una sola vez (estado_en corre en cada rueda del backtest)."""
+    if not _VEL:
+        _VEL.append(cargar()["velocidad_ruedas"])
+    return _VEL[0]
+
+
 def estado_en(s, cierres, t, p):
     """El estado del MACD en la rueda t, con la serie 's' (de macd.serie) ya calculada sobre TODOS los cierres: el MACD solo usa datos hasta t, así que el valor en t es el mismo que
     se calcularía con cierres[:t+1] (el backtest lo usa para recorrer todo el historial de un papel sin recalcular en cada rueda). None si en t no hay ruedas suficientes.
-    Devuelve {macd, senal, hist, hist_pct, dias_subiendo, ruedas_al_cruce, debajo, subiendo, cerca, bajo_cero, cumple, hist_pct_ult, arriba, ruedas_desde_cruce, se_separa}."""
+    Devuelve {macd, senal, hist, hist_pct, dias_subiendo, ruedas_al_cruce, vel_prom_pct, vel_prom_ruedas, ruedas_al_cruce_prom, debajo, subiendo, cerca, bajo_cero, cumple, hist_pct_ult, arriba, ruedas_desde_cruce, se_separa}."""
     if t + 1 < ruedas_minimas(p):
         return None
     h = s["hist"]
@@ -163,8 +176,12 @@ def estado_en(s, cierres, t, p):
     cerca = abs(pct) <= p["dist_pct"]
     bajo_cero = s["macd"][t] < 0
     sube_hoy = h[t] - h[t - 1] if h[t - 1] is not None else 0
+    nv = p.get("velocidad_ruedas") or _velocidad_ruedas()
+    vel = (h[t] - h[t - nv]) / nv if t - nv >= 0 and h[t - nv] is not None else None   # cuánto subió el histograma por rueda, en promedio, en las últimas nv ruedas
     return {"precio": precio, "macd": s["macd"][t], "senal": s["senal"][t], "hist": h[t], "hist_pct": pct, "dias_subiendo": racha,
             "ruedas_al_cruce": (-h[t] / sube_hoy) if (debajo and sube_hoy > 0) else None,
+            "vel_prom_pct": None if vel is None else vel / precio * 100, "vel_prom_ruedas": nv,
+            "ruedas_al_cruce_prom": (-h[t] / vel) if (debajo and vel is not None and vel > 0) else None,
             "debajo": debajo, "subiendo": subiendo, "cerca": cerca, "bajo_cero": bool(bajo_cero),
             "arriba": arriba, "ruedas_desde_cruce": (racha_arriba - 1) if cruzo else None, "se_separa": bool(h[t - 1] is not None and h[t] > h[t - 1]),
             "cumple": bool(debajo and subiendo and cerca and (bajo_cero or not p["bajo_cero"])),

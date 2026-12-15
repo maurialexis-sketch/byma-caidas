@@ -103,7 +103,8 @@ def _cuerpo_macd(out):
     fin = _cols_osc(_osc) + [("vortex alcista", lambda f: f.get("vortex_alcista")), ("operable", lambda f: f.get("operable")), (monto, m), ("empresa", lambda f: f.get("empresa"))]
     if usd:
         fin.insert(-1, ("línea D", lambda f: f.get("linea_d")))
-    l1 = base + [("ruedas con histograma subiendo", lambda f: f.get("dias_subiendo")), ("ruedas estimadas al cruce", lambda f: f.get("ruedas_al_cruce"))] + fin
+    l1 = base + [("ruedas con histograma subiendo", lambda f: f.get("dias_subiendo")), ("ruedas estimadas al cruce (último salto)", lambda f: f.get("ruedas_al_cruce")),
+                 ("acercamiento prom. % por rueda", lambda f: f.get("vel_prom_pct")), ("ruedas estimadas al cruce (promedio)", lambda f: f.get("ruedas_al_cruce_prom"))] + fin
     l23 = base + [("ruedas desde el cruce", lambda f: f.get("ruedas_desde_cruce"))] + fin
     lineas = _tabla("LISTADO 1, a punto de cruzar", l1, out.get("lista") or [], out.get("mensaje"))
     lineas += _tabla("LISTADO 2, despegó", l23, out.get("lista2") or [], out.get("mensaje2"))
