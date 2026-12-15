@@ -53,17 +53,43 @@ def stop_candidato(c):
     return s if c.get("senal") == "BOLLINGER" else s * (1 - BUFFER_STOP)
 
 
+def _osc(f):
+    """Los dos osciladores de una fila (o {} si el informe es anterior y no los trae)."""
+    return f if f and "williams_r" in f else {}
+
+
+def _cols_osc(datos):
+    """Las dos columnas de los osciladores (Williams %R y Ultimate Oscillator, valor y lectura); 'datos' = fila -> dict con los campos de osciladores.py. Vacío -> «sin datos»."""
+    def uno(campo, lect):
+        def g(f):
+            d = datos(f)
+            if not d:
+                return None
+            v = d.get(campo)
+            return "sin datos" if v is None else f"{_n(v, 1)} {d.get(lect)}"
+        return g
+    return [("williams %R", uno("williams_r", "williams_r_lectura")), ("ultimate osc.", uno("ultimate_osc", "ultimate_osc_lectura"))]
+
+
+def _indicadores_por_ticker(out):
+    """{ticker: fila de la tabla de indicadores} del informe de candidatos (para los listados de Bollinger, que no traen los indicadores en la fila)."""
+    I = out.get("indicadores") or {}
+    cols = I.get("columnas") or []
+    return {d.get("ticker"): d for d in (dict(zip(cols, f)) for f in I.get("filas") or [])}
+
+
 def _cuerpo_candidatos(out):
     col = [("papel", lambda c: c["ticker"]), ("señal", lambda c: c.get("senal")), ("precio (entrada al cierre)", lambda c: c.get("precio")),
            ("soporte", lambda c: c.get("soporte")), ("objetivo (resistencia)", lambda c: c.get("resistencia")), ("stop", stop_candidato),
-           ("R/B", lambda c: c.get("rr")), ("recorrido %", lambda c: c.get("recorrido_pct")), ("liquidez prom. 5 ruedas (M$)", lambda c: c.get("monto_millones")),
-           ("empresa", lambda c: c.get("empresa"))]
+           ("R/B", lambda c: c.get("rr")), ("recorrido %", lambda c: c.get("recorrido_pct")), ("liquidez prom. 5 ruedas (M$)", lambda c: c.get("monto_millones"))]
+    col += _cols_osc(lambda c: _osc(c.get("indicadores"))) + [("empresa", lambda c: c.get("empresa"))]
     lineas = _tabla("CANDIDATOS", col, out.get("candidatos") or [], out.get("mensaje"))
     if out.get("mas_candidatos"):
         lineas.insert(-1, f"(+{out['mas_candidatos']} que cumplen todo y quedaron fuera del tope)")
     lb = out.get("listas_bollinger") or {}
+    ind = _indicadores_por_ticker(out)
     colb = [("papel", lambda f: f["ticker"]), ("precio", lambda f: f.get("precio")), ("operable", lambda f: f.get("operable")),
-            ("liquidez prom. 5 ruedas (M$)", lambda f: f.get("monto5_millones")), ("empresa", lambda f: f.get("empresa"))]
+            ("liquidez prom. 5 ruedas (M$)", lambda f: f.get("monto5_millones"))] + _cols_osc(lambda f: _osc(ind.get(f["ticker"]))) + [("empresa", lambda f: f.get("empresa"))]
     lineas += _tabla("BOLLINGER CEDEARs, listado 1 (en caída)", colb, lb.get("lista1") or [], None)
     lineas += _tabla("BOLLINGER CEDEARs, listado 2 (giro confirmado)", colb, lb.get("lista2") or [], None)
     return lineas
@@ -74,7 +100,7 @@ def _cuerpo_macd(out):
     monto = "operado hoy (miles US$)" if usd else "operado hoy (M$)"
     m = (lambda f: None if f.get("monto_dia_millones") is None else f["monto_dia_millones"] * 1000) if usd else (lambda f: f.get("monto_dia_millones"))
     base = [("papel", lambda f: f["ticker"]), ("precio", lambda f: f.get("precio")), ("histograma % precio", lambda f: f.get("hist_pct"))]
-    fin = [("vortex alcista", lambda f: f.get("vortex_alcista")), ("operable", lambda f: f.get("operable")), (monto, m), ("empresa", lambda f: f.get("empresa"))]
+    fin = _cols_osc(_osc) + [("vortex alcista", lambda f: f.get("vortex_alcista")), ("operable", lambda f: f.get("operable")), (monto, m), ("empresa", lambda f: f.get("empresa"))]
     if usd:
         fin.insert(-1, ("línea D", lambda f: f.get("linea_d")))
     l1 = base + [("ruedas con histograma subiendo", lambda f: f.get("dias_subiendo")), ("ruedas estimadas al cruce", lambda f: f.get("ruedas_al_cruce"))] + fin

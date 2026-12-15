@@ -29,6 +29,8 @@ INDICADOR VORTEX (Botes y Siepman, 2010), período 'vortex_periodo' (14), sobre 
 """
 import json, os
 
+import osciladores
+
 RUTA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config_macd.json")
 _CACHE = {}
 EPS = 1e-9
@@ -190,12 +192,14 @@ def _recientes(papeles):
 
 def _fila(pa, e, v, p, etiquetar, piso, liquidez=None):
     """La fila de un papel en una lista: su estado del MACD, el Vortex 'v' (informativo en el listado 1, condición en el 2), el monto y si es operable.
+    Lleva también Williams %R y Ultimate Oscillator con su lectura (osciladores.py, SOLO información: no cambian ningún filtro), sobre los precios del mismo papel.
     'liquidez' (opcional, SAINT MARINO DÓLAR): función papel -> dict que reemplaza lo que sale del propio papel; claves opcionales: 'monto_dia', 'volumen_dia', 'operable' y 'extra' (campos que se agregan a la fila)."""
     l = liquidez(pa) if liquidez else {}
     return {"ticker": pa.ticker, "empresa": etiquetar(pa.ticker) if etiquetar else pa.ticker, **{k: x for k, x in e.items() if k not in OCULTAS}, "fecha": str(pa.f[-1]),
             "vi_mas": v["mas"] if v else None, "vi_menos": v["menos"] if v else None, "vortex_alcista": bool(v and v["alcista"]), "vortex_ruedas": v["ruedas"] if v else None,
             "monto5_millones": pa.monto5[-1] / 1e6, "monto_dia_millones": (l["monto_dia"] / 1e6 if l["monto_dia"] is not None else None) if "monto_dia" in l else pa.monto[-1] / 1e6,
-            "volumen_dia": l["volumen_dia"] if "volumen_dia" in l else pa.vol[-1], "operable": bool(l["operable"]) if "operable" in l else pa.monto5[-1] >= piso, **l.get("extra", {})}
+            "volumen_dia": l["volumen_dia"] if "volumen_dia" in l else pa.vol[-1], "operable": bool(l["operable"]) if "operable" in l else pa.monto5[-1] >= piso, **l.get("extra", {}),
+            **osciladores.de_papel(pa)}
 
 
 def _por_empresa(filas):

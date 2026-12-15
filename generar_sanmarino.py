@@ -16,7 +16,7 @@ from datetime import date, timedelta
 import requests
 
 import backtest as bt
-import conector, correo, generar, generar_backtest as gb, generar_informe as gi, indices, macd, parametros_macd as pm, reloj, sectores
+import conector, correo, generar, generar_backtest as gb, generar_informe as gi, indices, macd, osciladores, parametros_macd as pm, reloj, sectores
 
 AVISO = "Filtro objetivo para decidir mirando el gráfico. No es una recomendación de compra."
 NOTA_PESOS = ("El MACD se calcula sobre el precio del CEDEAR en pesos: mezcla el movimiento del activo con el del dólar. "
@@ -66,7 +66,8 @@ def armar(res, vara, fecha_datos, universo, rel, avisos, datos, valores, origen,
             **({"lista3": filas3, "embudo3": res3["embudo"], "resumen3": res3["resumen"], "mensaje3": None if filas3 else MENSAJE3} if res3 else {}),
             "parametros": {**pm.descripcion(valores), "cambios": cambios},
             "criterios": {"macd": f"EMA {p['rapido']} − EMA {p['lento']}", "senal": f"EMA {p['senal']} del MACD", "dias": p["dias"], "dist_pct": p["dist_pct"], "bajo_cero": p["bajo_cero"],
-                          "ruedas_minimas": macd.ruedas_minimas(p), "dist2_pct": p["dist2_pct"], "ruedas_cruce": p["ruedas_cruce"], "vortex_exigir": p["vortex_exigir"], "vortex_periodo": p["vortex_periodo"]},
+                          "ruedas_minimas": macd.ruedas_minimas(p), "dist2_pct": p["dist2_pct"], "ruedas_cruce": p["ruedas_cruce"], "vortex_exigir": p["vortex_exigir"], "vortex_periodo": p["vortex_periodo"],
+                          "osciladores": osciladores.publico()},
             "contexto": {"hora_mercado": rel.ahora().isoformat(timespec="seconds"), "fuente_hora": rel.fuente, "origen": origen, "advertencias": []}}
 
 

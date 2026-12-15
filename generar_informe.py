@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta
 import requests
 
 import backtest as bt
-import config, conector, correo, generar, generar_backtest as gb, indicadores, indices, informe, parametros, reloj, sectores
+import config, conector, correo, generar, generar_backtest as gb, indicadores, indices, informe, osciladores, parametros, reloj, sectores
 
 HORA_APERTURA = (11, 0)           # antes de esta hora no hay rueda en curso: una corrida programada que llegó de madrugada (tarde) todavía puede informar la rueda anterior
 HORA_CIERRE_COMPLETO = (17, 30)   # a partir de esta hora la vela del día ya está completa; antes, la de hoy puede venir a medias y no se usa
@@ -362,7 +362,7 @@ def main():
     piso = params["piso_monto"]
     filas = [indicadores.fila_plana(p.ticker, p.tipo, por_ticker[p.ticker], p.monto5[-1] / 1e6, p.monto5[-1] >= piso, en_lista.get(p.ticker), cfg_ind)
              for p in sorted(papeles, key=lambda p: -p.monto5[-1])]
-    indic = {"config": {k: v for k, v in cfg_ind.items() if not k.startswith("_")}, "columnas": indicadores.columnas(cfg_ind), "filas": filas, "por_ticker": por_ticker}
+    indic = {"config": {**{k: v for k, v in cfg_ind.items() if not k.startswith("_")}, "osciladores": osciladores.publico()}, "columnas": indicadores.columnas(cfg_ind), "filas": filas, "por_ticker": por_ticker}
     out = armar(res, refs, fecha_datos, universo, rel, corte, avisos, datos, valores, origen, textos_cambios, listas, indic)
 
     if a.solo_claro:

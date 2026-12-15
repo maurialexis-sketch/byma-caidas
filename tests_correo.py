@@ -59,10 +59,24 @@ class Asunto(unittest.TestCase):
 class Cuerpo(unittest.TestCase):
     def test_candidatos_lleva_niveles_y_stop_segun_la_senal(self):
         c = correo.cuerpo(candidatos())
-        self.assertIn("ZZZ1 | REBOTE | 100 | 95 | 120 | 94.05 | 3.4 | 20 | 1500 | Prueba", c)   # stop = soporte − 1%
+        self.assertIn("ZZZ1 | REBOTE | 100 | 95 | 120 | 94.05 | 3.4 | 20 | 1500 | - | - | Prueba", c)   # stop = soporte − 1%; sin osciladores (informe anterior): «-»
         self.assertIn("ZZZ2 | BOLLINGER | 50 | 47 | 58 | 47 |", c)                             # Bollinger: el stop es la banda inferior
         self.assertIn("ZZZ3", c)
         self.assertIn("Un aviso.", c)
+
+    def test_los_osciladores_van_con_valor_y_lectura_en_los_tres_sistemas(self):
+        osc = {"williams_r": -12.4, "williams_r_lectura": "sobrecompra", "ultimate_osc": None, "ultimate_osc_lectura": None}
+        out = candidatos()
+        out["candidatos"][0]["indicadores"] = dict(osc)
+        out["indicadores"] = {"columnas": ["ticker", "williams_r", "williams_r_lectura", "ultimate_osc", "ultimate_osc_lectura"], "filas": [["ZZZ3", -85.0, "sobreventa", 25.5, "sobreventa"]]}
+        c = correo.cuerpo(out)
+        self.assertIn("williams %R | ultimate osc.", c)
+        self.assertIn("| 1500 | -12.4 sobrecompra | sin datos | Prueba", c)                  # candidatos: lo que falta dice «sin datos»
+        self.assertIn("ZZZ3 | 10 | si | 1200 | -85 sobreventa | 25.5 sobreventa | Tres", c)    # listados de Bollinger: de la tabla de indicadores
+        for f in ("sanmarino", "sanmarinodolar"):
+            m = macd(f)
+            m["lista"][0].update({"williams_r": -50.0, "williams_r_lectura": "neutral", "ultimate_osc": 71.2, "ultimate_osc_lectura": "sobrecompra"})
+            self.assertIn("QQQ1 | 30 | -0.2 | 3 | 1.5 | -50 neutral | 71.2 sobrecompra |", correo.cuerpo(m))
 
     def test_sin_candidatos_dice_el_mensaje_de_la_pagina(self):
         c = correo.cuerpo(candidatos(candidatos=[], mensaje="Hoy ningún papel cumple todos los filtros"))

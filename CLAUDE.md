@@ -14,6 +14,7 @@ Herramienta de análisis de acciones y CEDEARs de BYMA en pesos. Corre en GitHub
 ## Cómo está armado
 - `conector.py`, `config.py`: acceso a BYMA. `fuente_respaldo.py`: si BYMA no responde al pedir el universo, esa corrida usa data912 + Yahoo (se avisa en el informe; ver README). `backtest.py`: motor de backtest. Estrategias: `ruptura.py`, `grilla.py`, `escalonada.py`, `bollinger.py`.
 - `indicadores.py` + `config_indicadores.json`: medias móviles y Bollinger (los períodos NO van escritos en el código).
+- `osciladores.py` + `config_osciladores.json`: Williams %R y Ultimate Oscillator con su lectura (sobrecompra/sobreventa/neutral) en la ficha de los tres sistemas; solo información, no filtran. Candidatos los lleva por `indicadores.de_papel`; San Marino y Saint Marino Dólar por `macd._fila`.
 - `informe.py` / `generar_informe.py`: informe de candidatos. `generar_backtest.py`: todas las variantes de backtest.
 - `parametros.py` + `parametros.json`: parámetros editables del informe y de Bollinger (se guardan al correr).
 - `docs/index.html`: la página (un solo archivo, JS sin librerías, tiene que verse bien en celular). `docs/data/`: informes cifrados.

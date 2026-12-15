@@ -16,6 +16,8 @@ Nada de esto modifica los filtros de la lista corta de candidatos: es solo infor
 """
 import json, math, os
 
+import osciladores
+
 RUTA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config_indicadores.json")
 _CACHE = {}
 
@@ -126,8 +128,8 @@ def ultimos_dias(cierres, fechas, k=5, cfg=None):
 
 
 def de_papel(papel, cfg=None):
-    """Indicadores de la última rueda de un Papel (cierre ajustado)."""
-    return calcular(papel.c, papel.f, None, cfg)
+    """Indicadores de la última rueda de un Papel (cierre ajustado), más Williams %R y Ultimate Oscillator con su lectura (osciladores.py: necesitan máximos y mínimos)."""
+    return {**calcular(papel.c, papel.f, None, cfg), **osciladores.de_papel(papel)}
 
 
 def columnas(cfg=None):
@@ -141,6 +143,7 @@ def columnas(cfg=None):
     for a, b in cfg["cruces_pares"]:
         cols += [f"cruce_mm{a}_mm{b}", f"cruce_mm{a}_mm{b}_ruedas_atras"]
     cols += [f"bb{cfg['bollinger']['periodo']}_central", f"bb{cfg['bollinger']['periodo']}_superior", f"bb{cfg['bollinger']['periodo']}_inferior"]
+    cols += list(osciladores.CAMPOS)
     return cols
 
 
@@ -156,4 +159,5 @@ def fila_plana(ticker, tipo, ind, monto5_millones, operable, en_lista, cfg=None)
         x = ind["cruces"][f"mm{a}_mm{b}"]
         fila += [x["tipo"], x["ruedas_atras"]]
     fila += [ind["bollinger"]["central"], ind["bollinger"]["superior"], ind["bollinger"]["inferior"]]
+    fila += [ind.get(k) for k in osciladores.CAMPOS]
     return fila
