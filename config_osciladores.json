@@ -1,0 +1,5 @@
+{
+  "_comentario": "Osciladores informativos de la ficha de cada activo en CANDIDATOS, SAN MARINO y SAINT MARINO DÓLAR (los lee osciladores.py; ninguna cifra está escrita en el código). No filtran ni cambian ninguna lista. Se calculan sobre máximos, mínimos y cierres ajustados de cada sistema (pesos en Candidatos y San Marino, el gráfico de Nueva York en US$ en Saint Marino Dólar). Lectura: por encima de 'sobrecompra' = sobrecompra; por debajo de 'sobreventa' = sobreventa; en el medio (o justo en el límite) = neutral. Si faltan ruedas, el valor queda vacío y la ficha dice «sin datos».",
+  "williams_r": {"periodo": 14, "sobrecompra": -20, "sobreventa": -80},
+  "ultimate": {"periodos": [7, 14, 28], "pesos": [4, 2, 1], "sobrecompra": 70, "sobreventa": 30}
+}

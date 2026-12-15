@@ -207,6 +207,16 @@ Se lanza a pedido: Actions → **Backtest** → *Run workflow*. Baja el históri
   `indicadores` en cada candidato), en las tarjetas de candidatos y en las filas de los listados, y en un CSV descargable desde la pestaña CANDIDATOS (punto y coma, coma decimal). **No cambian ningún filtro**
   de la lista corta (el filtro de tendencia de los candidatos sigue siendo el de siempre, con MM150 de respaldo). **Histórico**: BYMA entrega como máximo ~2 años (485 ruedas) aunque se pidan 1.100 o 1.500 días
   (probado el 14/11/2026): no se puede llegar a 3 años; la MM200 existe desde la rueda 200. Pruebas: `python tests_indicadores.py` (21).
+- **Williams %R y Ultimate Oscillator en la ficha de cada activo, solo información** (`osciladores.py`, `config_osciladores.json`, pedido del 15/12/2026): en **CANDIDATOS** (tarjeta de cada
+  candidato y filas de los listados de Bollinger), **SAN MARINO** y **SAINT MARINO DÓLAR** (las tarjetas de los listados 1, 2 y 3) cada activo muestra el valor de los dos osciladores y su lectura:
+  `Williams %R -12,4 · sobrecompra` y `Ultimate Osc. 68,1 · neutral`. Se calculan sobre los mismos precios que usa cada sistema: máximos, mínimos y cierres ajustados **en pesos** en Candidatos y San Marino,
+  y el **gráfico de Nueva York en US$** en Saint Marino Dólar. **Williams %R** de 14 ruedas = (máximo de 14 ruedas − cierre) ÷ (máximo − mínimo) × −100 (de 0 a −100): **sobrecompra por encima de −20,
+  sobreventa por debajo de −80**. **Ultimate Oscillator** 7/14/28 con pesos 4/2/1 (Σ presión compradora ÷ Σ rango verdadero de cada período, promedio ponderado × 100): **sobrecompra por encima de 70,
+  sobreventa por debajo de 30**. En el medio, o justo en el límite, **neutral**. Son los valores de uso habitual (los de Larry Williams y los de TradingView/StockCharts), elegidos como punto de partida y no
+  optimizados: períodos, pesos y umbrales están en `config_osciladores.json` y se cambian ahí. Si faltan ruedas (el UO necesita 29) o el rango es cero, la ficha dice **«sin datos»**. **No cambian ningún
+  filtro ni la lista de activos que pasan.** También van en el JSON del informe (campos `williams_r`, `williams_r_lectura`, `ultimate_osc`, `ultimate_osc_lectura`; en Candidatos dentro de la tabla de
+  indicadores y del CSV), en «Cómo se arma» de cada pestaña y en la copia por mail (columnas «williams %R» y «ultimate osc.»). Pruebas en `tests_indicadores.py` (cuentas hechas a mano, %R = estocástico − 100
+  y el UO 7/14/28 contra una cuenta independiente) y `tests_correo.py`.
 - **Backtest `ruptura_mm200`** (ruptura con solo trailing 15%, 3 posiciones de 1/3, mismos costos): versión SIN filtro de tendencia y versión CON filtro precio > MM200 (estricto: sin 200 ruedas la media está vacía y
   el papel no entra), contra la vara; informa cantidad de operaciones (cerradas y abiertas) y el resultado sin las 3 mejores operaciones. El backtest arranca en la rueda 200 para que las dos versiones corran
   el mismo período (con la MM200 recién disponible a partir de ahí). Parámetro nuevo de la ruptura: `tendencia` = `respaldo` (la de siempre, por defecto), `ninguna` o `mm_estricta`.

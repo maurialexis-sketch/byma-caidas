@@ -983,7 +983,7 @@ function tarjetaCandidato(c){
     "<span>Tendencia <b>alcista · "+fpc(c.dist_ma_pct,1)+" de su media de "+c.ma_n+"</b></span></div>"+
     "<div class=\"det\"><span>"+(bol?"Banda inferior":"Soporte")+" <b>"+fp.format(c.soporte)+"</b> <small>("+esc(c.soporte_nota)+")</small></span><span>"+(bol?"Banda superior":"Resistencia")+" <b>"+fp.format(c.resistencia)+"</b>"+(bol?" <small>(donde sale el primer tramo)</small>":"")+"</span></div>"+
     "<div class=\"det\"><span>Recorrido <b>"+fpc(c.recorrido_pct,1)+"</b></span><span>Riesgo hasta el stop <b>"+fn1.format(c.riesgo_pct)+"%</b></span><span>Monto <b>"+fi.format(c.monto_millones)+" M</b></span></div>"+
-    lineaInd(c.ticker)+
+    oscHTML(INDROW[c.ticker]||c.indicadores)+lineaInd(c.ticker)+
     "<div class=\"alerta\" style=\"color:var(--muted)\"><b style=\"color:var(--text)\">Señal de "+c.senal+".</b> "+recuerdo+(bol?" No es una recomendación.":" Ninguna de las dos superó al índice y la muestra es corta.")+
     (c.vara_12m_pct!=null?" Su índice ("+esc(c.vara_nombre)+") rindió "+fpc(c.vara_12m_pct,1)+" en 12 meses.":"")+"</div></div>";
 }
@@ -993,7 +993,7 @@ function filaListado(f,lista){
   return "<tr><td><b>"+esc(f.ticker)+"</b> <span class=\"pill "+(f.operable?"go":"warn")+"\" style=\"margin:0 0 0 4px\">"+(f.operable?"OPERABLE":"SOLO SEÑAL")+"</span>"+
     "<small>"+etiquetaSector(f)+(f.otras_lineas&&f.otras_lineas.length?" · otras líneas: "+esc(f.otras_lineas.join(", ")):"")+"</small></td>"+
     cel(fp.format(f.precio)+"<small>"+fpc(f.dist_central_pct,1)+" de la central ("+fp.format(f.central)+")</small>")+cel(det)+
-    cel("<b>"+fi.format(f.monto5_millones)+" M</b><small>hoy: "+fi.format(f.monto_dia_millones)+" M · "+fi.format(f.volumen_dia)+" papeles</small>")+"</tr>"+(INDROW[f.ticker]?"<tr><td colspan=\"4\" style=\"white-space:normal;text-align:left;padding-top:0\">"+lineaInd(f.ticker)+"</td></tr>":"")}
+    cel("<b>"+fi.format(f.monto5_millones)+" M</b><small>hoy: "+fi.format(f.monto_dia_millones)+" M · "+fi.format(f.volumen_dia)+" papeles</small>")+"</tr>"+(INDROW[f.ticker]?"<tr><td colspan=\"4\" style=\"white-space:normal;text-align:left;padding-top:0\">"+oscHTML(INDROW[f.ticker])+lineaInd(f.ticker)+"</td></tr>":"")}
 function tablaListado(L,lista){
   return "<div class=\"tw\"><table class=\"bt chica\"><thead><tr><th>Papel</th><th>Precio</th><th>"+(lista===1?"En caída":"Giro")+"</th><th>Monto 5 ruedas</th></tr></thead><tbody>"+L.map(function(f){return filaListado(f,lista)}).join("")+"</tbody></table></div>"}
 function bloqueListado(titulo,sub,L,lista,piso){
@@ -1015,6 +1015,15 @@ function indiceInd(r){   // {ticker: fila plana} a partir de la tabla compacta d
   var I=r.indicadores,o={};INDCFG=I&&I.config||null;
   if(!I||!I.columnas)return o;
   I.filas.forEach(function(f){var x={};I.columnas.forEach(function(c,i){x[c]=f[i]});o[x.ticker]=x});return o}
+function oscHTML(x){   // Williams %R y Ultimate Oscillator con su lectura (SOLO información). Informes anteriores no los traen: no se dibuja nada
+  if(!x||!("williams_r" in x))return "";
+  function uno(nom,v,l){return "<span>"+nom+" "+(v==null?"<b style=\"color:var(--muted)\">sin datos</b>":"<b>"+fnu(v,1)+"</b> · <b>"+esc(l)+"</b>")+"</span>"}
+  return "<div class=\"det\">"+uno("Williams %R",x.williams_r,x.williams_r_lectura)+uno("Ultimate Osc.",x.ultimate_osc,x.ultimate_osc_lectura)+"</div>"}
+function reglaOsc(o,precios){   // el texto de «Cómo se arma» para los dos osciladores ('o' = la configuración con que se calculó el informe; los anteriores no la traen)
+  if(!o||!o.williams_r||!o.ultimate)return "";
+  var w=o.williams_r,u=o.ultimate;
+  return "<li><b>Williams %R y Ultimate Oscillator</b> (solo información: no cambian ningún filtro ni la lista), sobre "+precios+". <b>Williams %R</b> de "+w.periodo+" ruedas = (máximo de "+w.periodo+" ruedas − cierre) ÷ (máximo − mínimo) × −100, de 0 a −100: <b>sobrecompra</b> por encima de "+fnu(w.sobrecompra,0)+", <b>sobreventa</b> por debajo de "+fnu(w.sobreventa,0)+". "+
+    "<b>Ultimate Oscillator</b> "+u.periodos.join("/")+" con pesos "+u.pesos.join("/")+": promedio ponderado de Σ presión compradora ÷ Σ rango verdadero en cada período, de 0 a 100: <b>sobrecompra</b> por encima de "+fnu(u.sobrecompra,0)+", <b>sobreventa</b> por debajo de "+fnu(u.sobreventa,0)+"; en el medio, <b>neutral</b>. Si faltan ruedas dice «sin datos». Los valores están en <code>config_osciladores.json</code>.</li>"}
 function lineaInd(t){
   var x=INDROW[t],C=INDCFG;if(!x||!C)return "";
   var vacio="<span style=\"color:var(--muted)\">—</span>",k=C.pendiente_ruedas;
@@ -1082,6 +1091,7 @@ function pintarInforme(r,entrada){
     "<li><b>BOLLINGER</b>: la línea central de las bandas ("+(r.parametros&&r.parametros.editables?(function(){var g=function(k){return r.parametros.editables.filter(function(e){return e.clave===k})[0].valor};return g("bb_periodo")+" ruedas, ±"+fp.format(g("bb_desvios"))+" desvíos"})():"20 ruedas, ±2 desvíos")+") gira de bajada a subida en U y hoy se confirma la señal (reglas completas en la pestaña BACKTEST). Para esta señal el recorrido es hasta la banda superior y el stop es la banda inferior; el R/B se calcula con esas dos bandas. En el backtest no se exigió tendencia alcista; acá sí, como a las demás, y las que no la cumplen se listan aparte como informativas.</li>"+
     "<li><b>Listados de Bollinger</b> (más arriba): sin el filtro de liquidez de la lista de candidatos, solo CEDEARs. «En caída» = velas seguidas bajo la línea central y pendiente negativa; «cambio de pendiente» = la línea en alza hoy, al menos 2 cierres seguidos por encima de la línea (no importa cuántos más) y haber estado antes en «en caída» (5 o más velas seguidas bajo la línea con la línea bajando) hace 10 ruedas o menos (editable). La media de los listados (20) es propia y editable.</li>"+
     "<li><b>Indicadores</b> (solo información): medias simples de 9, 50 y 200 ruedas y Bollinger(20, ±2) sobre el cierre ajustado por splits (BYMA no publica dividendos); distancia del precio a cada media, pendiente de cada media en 5 ruedas, tendencia de fondo (precio contra la MM200) y cruces MM9/MM50 y MM50/MM200 de las últimas 10 ruedas. Si el papel tiene menos ruedas que el período, el valor queda vacío. Los períodos están en <code>config_indicadores.json</code>.</li>"+
+    reglaOsc(r.indicadores&&r.indicadores.config&&r.indicadores.config.osciladores,"máximos, mínimos y cierres ajustados en pesos")+
     "<li><b>Una empresa, una vez</b>: si cotiza en varias líneas (AAPL y AAPLB) se muestra la más líquida.</li></ul>"+
     "<div class=\"nota\">"+esc(r.recordatorio)+"</div>";
   $("out").innerHTML=h;
@@ -1110,6 +1120,7 @@ function tarjetaSM2(f){
     lineaEmpresaSM(f,otras)+
     "<div class=\"det\"><span>Precio <b>"+(MODO_USD?"US$ ":"")+fp.format(f.precio)+"</b></span><span>MACD <b>"+fs.format(f.macd)+"</b></span><span>Señal <b>"+fs.format(f.senal)+"</b></span><span>MACD <b>"+(f.bajo_cero?"bajo":"sobre")+" cero</b></span></div>"+
     "<div class=\"det\"><span><b>"+cuando+"</b></span>"+vortexSM(f)+"</div>"+
+    oscHTML(f)+
     lineaMontoSM(f)+
     "<div class=\"alerta\" style=\"color:var(--muted)\">El MACD está "+fnu(f.hist_pct,2)+"% del precio por encima de la señal. Histograma (en % del precio), de hace 3 ruedas a hoy: "+hs+".</div></div>"}
 function tarjetaSM(f){
@@ -1121,6 +1132,7 @@ function tarjetaSM(f){
     "<div class=\"det\"><span>Precio <b>"+(MODO_USD?"US$ ":"")+fp.format(f.precio)+"</b></span><span>MACD <b>"+fs.format(f.macd)+"</b></span><span>Señal <b>"+fs.format(f.senal)+"</b></span><span>MACD <b>"+(f.bajo_cero?"bajo":"sobre")+" cero</b></span></div>"+
     "<div class=\"det\"><span>Histograma subiendo <b>"+f.dias_subiendo+(f.dias_subiendo===1?" rueda":" ruedas")+"</b></span>"+(f.ruedas_al_cruce!=null?"<span>Cruce estimado en <b>~"+fnu(f.ruedas_al_cruce,1)+" ruedas</b></span>":"")+"</div>"+
     "<div class=\"det\">"+vortexSM(f)+"</div>"+
+    oscHTML(f)+
     lineaMontoSM(f)+
     "<div class=\"alerta\" style=\"color:var(--muted)\">Le falta el "+fnu(Math.abs(f.hist_pct),2)+"% del precio para cruzar. Histograma (en % del precio), de hace 3 ruedas a hoy: "+hs+".</div></div>"}
 function tablaSM(L){return L.map(tarjetaSM).join("")}
@@ -1149,6 +1161,7 @@ function tarjetaSM3(f){
     "<div class=\"det\"><span>Precio <b>"+(MODO_USD?"US$ ":"")+fp.format(f.precio)+"</b></span><span>MACD <b>"+fs.format(f.macd)+"</b></span><span>Señal <b>"+fs.format(f.senal)+"</b></span><span>MACD <b>"+(f.bajo_cero?"bajo":"sobre")+" cero</b></span></div>"+
     "<div class=\"det\"><span><b>"+cuando+"</b></span><span>Separación <b>+"+fnu(f.hist_pct,2)+"%</b> del precio</span></div>"+
     "<div class=\"det\">"+vortexSM(f)+"</div>"+
+    oscHTML(f)+
     lineaMontoSM(f)+
     "<div class=\"alerta\" style=\"color:var(--muted)\">"+(vd==null?"":"El cierre de hoy está "+fpc(vd,1)+" respecto del cierre de la rueda del cruce. ")+"Sale de esta lista cuando el MACD vuelva a cruzar hacia abajo la señal.</div></div>"}
 function tablaSM3(L){return L.map(tarjetaSM3).join("")}
@@ -1205,6 +1218,7 @@ function pintarSanMarino(r,entrada){
     "<li><b>A punto de cruzar hacia arriba</b>: el histograma es negativo (la negra está debajo de la roja), subió "+c.dias+" ruedas seguidas hasta hoy y la distancia entre las dos líneas es de "+fnu(c.dist_pct,2)+"% del precio o menos. Si ya la cruzó, no entra.</li>"+
     (r.lista2&&c.dist2_pct!=null?"<li><b>Listado 2, «despegó»</b>: el histograma es positivo (el MACD está por encima de la señal), el cruce hacia arriba ocurrió hace "+c.ruedas_cruce+(c.ruedas_cruce===1?" rueda":" ruedas")+" o menos (0 = hoy; si siempre estuvo arriba, sin cruce a la vista, no entra), el histograma de hoy es mayor que el de ayer y la separación es de "+fnu(c.dist2_pct,2)+"% del precio o menos: el punto de entrada está cerca del cruce, no lejos.</li>"+
       "<li><b>Vortex</b> (período "+c.vortex_periodo+"): VI+ = Σ|máximo de hoy − mínimo de ayer| ÷ Σ rango verdadero; VI− = Σ|mínimo de hoy − máximo de ayer| ÷ Σ rango verdadero, sobre las últimas "+c.vortex_periodo+" ruedas. VI+ por encima de VI− = fuerza alcista, que es lo que «confirma» el cruce del MACD. "+(vx2(c)?"En el listado 2 es una condición. ":"En el listado 2 se muestra pero no se exige. ")+"En el listado 1 es solo informativo: todavía no hay cruce que confirmar.</li>":"")+
+    reglaOsc(c.osciladores,MODO_USD?"máximos, mínimos y cierres del gráfico de Nueva York en US$":"máximos, mínimos y cierres ajustados en pesos")+
     (r.lista3?"<li><b>Listado 3, «en curso»</b> (seguimiento, no es una señal de entrada): el MACD cruzó hacia arriba la señal (hay un cruce a la vista en el histórico) y hoy sigue por encima. Sin tope de ruedas, de separación ni de Vortex: el papel sale recién cuando el histograma vuelve a ser cero o negativo (el MACD cruzó hacia abajo), la misma salida del backtest del listado 2. Muestra cuánto varió el cierre desde la rueda del cruce.</li>":"")+
     "<li><b>Cruce estimado</b> (informativo): cuántas ruedas tardaría en cruzar si el histograma siguiera subiendo al ritmo de hoy. Es una extrapolación, no una predicción.</li>"+
     (MODO_USD?"<li><b>Sin filtro de liquidez</b>: el gráfico de Nueva York no dice nada de la liquidez del CEDEAR, así que cada papel muestra lo operado HOY en su línea en dólares (D) en BYMA (foto del día, no un promedio; fuente data912). «Operable» = al menos US$ "+fi.format(piso*1000)+" mil hoy; «solo señal» = menos o sin dato (entrar o salir puede costar más de lo que se ve).</li>":

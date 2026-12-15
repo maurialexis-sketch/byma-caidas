@@ -5,6 +5,7 @@ from datetime import date, timedelta
 import backtest as bt
 import bollinger as bo
 import indicadores as ind
+import osciladores as osc
 from tests_backtest import barras
 
 
@@ -186,6 +187,92 @@ class EnElInforme(unittest.TestCase):
         sin = gi.armar(res, {}, p.f[-1], {"especies": 1, "con_datos": 1, "sin_respuesta": []}, Rel(), p.f[-1], [], {}, None, "manual", None, None, None)
         self.assertEqual([c["ticker"] for c in out["candidatos"]], [c["ticker"] for c in sin["candidatos"]])
 
+
+
+class Osciladores(unittest.TestCase):
+    """Williams %R y Ultimate Oscillator (osciladores.py): fórmulas contra cuentas hechas a mano, lectura con los umbrales de config_osciladores.json, y que no tocan ninguna lista."""
+
+    def test_williams_r_a_mano(self):
+        h, l, c = [10.0, 12.0, 11.0], [8.0, 9.0, 7.0], [9.0, 11.0, 10.0]
+        # máximo 12, mínimo 7, cierre 10 -> (12 − 10) ÷ (12 − 7) × −100 = −40
+        self.assertAlmostEqual(osc.williams_r(h, l, c, 3), -40.0)
+        self.assertAlmostEqual(osc.williams_r(h, l, [9.0, 11.0, 12.0], 3), 0.0)        # cierre en el máximo
+        self.assertAlmostEqual(osc.williams_r(h, l, [9.0, 11.0, 7.0], 3), -100.0)      # cierre en el mínimo
+        self.assertIsNone(osc.williams_r(h, l, c, 4))                                   # faltan ruedas: vacío
+        self.assertIsNone(osc.williams_r([5.0] * 3, [5.0] * 3, [5.0] * 3, 3))           # sin rango: vacío
+
+    def test_williams_r_es_el_estocastico_menos_100(self):
+        p = bt.Papel("T", "cedear", barras([100 + 9 * math.sin(k / 4.0) + k * 0.2 for k in range(80)]))
+        for t in (20, 50, 79):
+            h, l, c = p.h[:t + 1], p.l[:t + 1], p.c[:t + 1]
+            hh, ll = max(h[-14:]), min(l[-14:])
+            k = (c[-1] - ll) / (hh - ll) * 100                                          # %K del estocástico rápido
+            self.assertAlmostEqual(osc.williams_r(h, l, c, 14), k - 100, places=9)
+
+    def test_ultimate_a_mano(self):
+        h = [10.0, 11.0, 12.0, 11.5]; l = [9.0, 9.5, 10.5, 10.0]; c = [9.5, 10.5, 11.8, 10.2]
+        # BP = cierre − mín(mínimo, cierre previo); TR = máx(máximo, cierre previo) − mín(mínimo, cierre previo)
+        # rueda 1: BP 10.5 − 9.5 = 1.0, TR 11 − 9.5 = 1.5 | rueda 2: BP 11.8 − 10.5 = 1.3, TR 12 − 10.5 = 1.5 | rueda 3: BP 10.2 − 10 = 0.2, TR 11.8 − 10 = 1.8
+        a1, a2, a3 = 0.2 / 1.8, (1.3 + 0.2) / (1.5 + 1.8), (1.0 + 1.3 + 0.2) / (1.5 + 1.5 + 1.8)
+        self.assertAlmostEqual(osc.ultimate(h, l, c, [1, 2, 3], [4, 2, 1]), 100 * (4 * a1 + 2 * a2 + a3) / 7, places=9)
+        self.assertIsNone(osc.ultimate(h, l, c, [1, 2, 4], [4, 2, 1]))                 # el período más largo necesita una rueda más (el cierre de ayer)
+
+    def test_ultimate_coincide_con_una_cuenta_independiente_en_7_14_28(self):
+        p = bt.Papel("T", "cedear", barras([100 + 9 * math.sin(k / 4.0) + k * 0.2 for k in range(80)]))
+        h, l, c = p.h, p.l, p.c
+        def prom(n):
+            bp = sum(c[i] - min(l[i], c[i - 1]) for i in range(len(c) - n, len(c)))
+            tr = sum(max(h[i], c[i - 1]) - min(l[i], c[i - 1]) for i in range(len(c) - n, len(c)))
+            return bp / tr
+        esperado = 100 * (4 * prom(7) + 2 * prom(14) + prom(28)) / 7
+        self.assertAlmostEqual(osc.ultimate(h, l, c, [7, 14, 28], [4, 2, 1]), esperado, places=9)
+        self.assertTrue(0 <= esperado <= 100)
+
+    def test_lectura_con_los_umbrales_de_fabrica(self):
+        cfg = osc.cargar()
+        w, u = cfg["williams_r"], cfg["ultimate"]
+        self.assertEqual((w["periodo"], w["sobrecompra"], w["sobreventa"]), (14, -20, -80))
+        self.assertEqual((u["periodos"], u["pesos"], u["sobrecompra"], u["sobreventa"]), ([7, 14, 28], [4, 2, 1], 70, 30))
+        L = lambda v: osc.lectura(v, w["sobrecompra"], w["sobreventa"])
+        self.assertEqual([L(-5), L(-20), L(-50), L(-80), L(-95), L(None)], ["sobrecompra", "neutral", "neutral", "neutral", "sobreventa", None])
+        L = lambda v: osc.lectura(v, u["sobrecompra"], u["sobreventa"])
+        self.assertEqual([L(75), L(70), L(50), L(30), L(25)], ["sobrecompra", "neutral", "neutral", "neutral", "sobreventa"])
+
+    def test_sin_ruedas_suficientes_queda_vacio(self):
+        p = bt.Papel("C", "cedear", barras([100 + (k % 5) for k in range(20)]))      # alcanza para %R(14), no para el UO (28 + 1)
+        r = osc.de_papel(p)
+        self.assertIsNotNone(r["williams_r"]); self.assertIsNotNone(r["williams_r_lectura"])
+        self.assertIsNone(r["ultimate_osc"]); self.assertIsNone(r["ultimate_osc_lectura"])
+
+    def test_configuracion_invalida(self):
+        with tempfile.TemporaryDirectory() as d:
+            for malo in ({"williams_r": {"periodo": 1, "sobrecompra": -20, "sobreventa": -80}, "ultimate": {"periodos": [7, 14, 28], "pesos": [4, 2, 1], "sobrecompra": 70, "sobreventa": 30}},
+                         {"williams_r": {"periodo": 14, "sobrecompra": -80, "sobreventa": -20}, "ultimate": {"periodos": [7, 14, 28], "pesos": [4, 2, 1], "sobrecompra": 70, "sobreventa": 30}},
+                         {"williams_r": {"periodo": 14, "sobrecompra": -20, "sobreventa": -80}, "ultimate": {"periodos": [7, 14, 28], "pesos": [4, 2], "sobrecompra": 70, "sobreventa": 30}},
+                         {"williams_r": {"periodo": 14, "sobrecompra": -20, "sobreventa": -80}, "ultimate": {"periodos": [7, 14, 28], "pesos": [4, 2, 1], "sobrecompra": 30, "sobreventa": 70}}):
+                ruta = os.path.join(d, "c.json")
+                with open(ruta, "w") as f:
+                    json.dump(malo, f)
+                with self.assertRaises(ValueError):
+                    osc.cargar(ruta)
+                osc._CACHE.pop(ruta, None)
+
+    def test_van_en_la_tabla_de_indicadores_de_candidatos(self):
+        p = bt.Papel("T", "cedear", barras([100 + 9 * math.sin(k / 4.0) + k * 0.2 for k in range(80)]))
+        d = dict(zip(ind.columnas(), ind.fila_plana("T", "cedear", ind.de_papel(p), 10.0, True, None)))
+        esperado = osc.de_papel(p)
+        for k in osc.CAMPOS:
+            self.assertEqual(d[k], esperado[k])
+
+    def test_van_en_las_filas_de_san_marino_y_saint_marino(self):
+        import macd, parametros_macd as pm
+        p = bt.Papel("T", "cedear", barras([100 + 9 * math.sin(k / 4.0) + k * 0.2 for k in range(120)]))
+        cfg = macd.de_params(pm.defectos())
+        e = macd.estado(p.c, cfg)
+        fila = macd._fila(p, e, macd.vortex(p.h, p.l, p.c, cfg["vortex_periodo"]), cfg, None, 1.0)
+        esperado = osc.de_papel(p)
+        for k in osc.CAMPOS:
+            self.assertEqual(fila[k], esperado[k])
 
 class FiltroMM200DeLaRuptura(unittest.TestCase):
     def senales(self, papel, **cambios):
