@@ -20,7 +20,6 @@ RUTA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cedears_dolar.j
 YAHOO = "https://{host}.finance.yahoo.com/v8/finance/chart/{simbolo}"
 NOMBRE = "Yahoo Finance (bolsa de Nueva York, en dólares)"
 REINTENTOS = 4
-HORA_APERTURA_NY = (9, 30)
 HORA_CIERRE_NY = (16, 30)          # el cierre es a las 16:00; media hora de margen para que Yahoo publique la vela completa
 _http = requests.Session()
 
@@ -130,16 +129,15 @@ def sesion_cerrada_ny(ahora_ny):
 
 
 def rueda_esperada_ny(ahora_ny):
-    """La rueda que debe reflejar una corrida PROGRAMADA que arranca en 'ahora_ny' (hora de Nueva York), o None si no corresponde generar informe. Igual criterio que generar_informe.rueda_esperada:
-    GitHub atrasa las corridas horas, a veces pasada la medianoche. Día hábil con la rueda cerrada: la de hoy; antes de la apertura (9:30): la última rueda hábil anterior; otro momento: None."""
+    """La rueda que debe reflejar una corrida PROGRAMADA que arranca en 'ahora_ny' (hora de Nueva York). Igual criterio que generar_informe.rueda_esperada:
+    GitHub atrasa las corridas horas, a veces al día siguiente con la rueda en curso. Día hábil con la rueda cerrada: la de hoy; cualquier otro momento: la última rueda hábil
+    anterior a hoy (la vela de hoy, si la hay, queda afuera por corte_de_datos_ny)."""
     if sesion_cerrada_ny(ahora_ny):
         return ahora_ny.date()
-    if (ahora_ny.hour, ahora_ny.minute) < HORA_APERTURA_NY:
-        d = ahora_ny.date() - timedelta(days=1)
-        while d.weekday() >= 5:
-            d -= timedelta(days=1)
-        return d
-    return None
+    d = ahora_ny.date() - timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d
 
 
 def corte_de_datos_ny(ahora_ny):

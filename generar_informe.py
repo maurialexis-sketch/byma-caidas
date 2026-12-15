@@ -16,7 +16,6 @@ import requests
 import backtest as bt
 import config, conector, correo, generar, generar_backtest as gb, indicadores, indices, informe, osciladores, parametros, reloj, sectores
 
-HORA_APERTURA = (11, 0)           # antes de esta hora no hay rueda en curso: una corrida programada que llegó de madrugada (tarde) todavía puede informar la rueda anterior
 HORA_CIERRE_COMPLETO = (17, 30)   # a partir de esta hora la vela del día ya está completa; antes, la de hoy puede venir a medias y no se usa
 
 
@@ -32,19 +31,18 @@ def sesion_cerrada(ahora):
 
 
 def rueda_esperada(ahora):
-    """La fecha de la rueda que debe reflejar una corrida PROGRAMADA que arranca en 'ahora', o None si no corresponde generar informe.
-    GitHub atrasa las corridas programadas horas (la de las 18:00 llegó a las 23:42, y otras pasada la medianoche): con el reloj en la mano eso parecía «fuera de hora» y se salteaba.
+    """La fecha de la rueda que debe reflejar una corrida PROGRAMADA que arranca en 'ahora'.
+    GitHub atrasa las corridas programadas horas (la de las 18:00 llegó a las 23:42, otras pasada la medianoche y la del 14/12/2026 al mediodía del 15/12, con la rueda en curso):
+    con el reloj en la mano eso parecía «fuera de hora» y se salteaba.
       - día hábil con la rueda cerrada (desde las 17:30): la de hoy.
-      - antes de la apertura (hasta las 10:59), cualquier día: la última rueda hábil anterior (la corrida de las 18:00 llegó tarde).
-      - cualquier otro momento (rueda en curso, o tarde de un día no hábil): None, no se genera."""
+      - cualquier otro momento (madrugada, rueda en curso, fin de semana): la última rueda hábil anterior a hoy. La vela de hoy, si la hay, queda afuera (corte_de_datos),
+        así que el informe es el de esa rueda completa, con el aviso de atraso."""
     if sesion_cerrada(ahora):
         return ahora.date()
-    if (ahora.hour, ahora.minute) < HORA_APERTURA:
-        d = ahora.date() - timedelta(days=1)
-        while d.weekday() >= 5:
-            d -= timedelta(days=1)
-        return d
-    return None
+    d = ahora.date() - timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d
 
 
 def aviso_de_atraso(ahora):
