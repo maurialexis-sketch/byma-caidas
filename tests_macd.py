@@ -491,9 +491,12 @@ class Corrida(unittest.TestCase):
         self.assertTrue(any("llegó con atraso" in x for x in r["avisos"]))
         self.assertEqual([f["ticker"] for f in r["lista"]], ["T"])
 
-    def test_programada_en_plena_rueda_se_saltea(self):
-        self.correr(["--programado"], ahora=datetime(2026, 10, 14, 14, 0, tzinfo=AR))
-        self.assertEqual(self.guardados[0][2], "SALTEADO")
+    def test_programada_atrasada_en_plena_rueda_publica_la_rueda_anterior(self):
+        self.correr(["--programado"], ahora=datetime(2026, 10, 14, 14, 0, tzinfo=AR))                 # la del martes 13 llegó el miércoles con la rueda abierta (pasó el 14/12/2026)
+        fn, r, etiqueta = self.guardados[0]
+        self.assertIsNone(etiqueta); self.assertFalse(r.get("salteado")); self.assertEqual(r["fecha_datos"], "2026-10-13")
+        self.assertTrue(any("llegó con atraso" in x for x in r["avisos"]))
+        self.assertEqual([f["ticker"] for f in r["lista"]], ["T"])
 
     def test_los_parametros_pedidos_se_usan_y_quedan_guardados(self):
         self.correr(["--dist", "0,3", "--dias", "3"])

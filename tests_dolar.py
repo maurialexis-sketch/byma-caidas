@@ -82,11 +82,11 @@ class CalendarioNY(unittest.TestCase):
         self.assertEqual(ny.rueda_esperada_ny(h(14, 17, 0)), date(2026, 10, 14))                           # cerrada: la de hoy
         self.assertEqual(ny.rueda_esperada_ny(h(14, 0, 15)), date(2026, 10, 13))                           # de madrugada (corrida atrasada): la rueda anterior
         self.assertEqual(ny.rueda_esperada_ny(h(14, 9, 29)), date(2026, 10, 13))
-        self.assertIsNone(ny.rueda_esperada_ny(h(14, 9, 30)))                                              # rueda en curso
-        self.assertIsNone(ny.rueda_esperada_ny(h(14, 16, 29)))
+        self.assertEqual(ny.rueda_esperada_ny(h(14, 9, 30)), date(2026, 10, 13))                           # rueda en curso (corrida atrasada al día siguiente): la anterior
+        self.assertEqual(ny.rueda_esperada_ny(h(14, 16, 29)), date(2026, 10, 13))
         self.assertEqual(ny.rueda_esperada_ny(h(19, 3, 0)), date(2026, 10, 16))                            # lunes de madrugada: el viernes
         self.assertEqual(ny.rueda_esperada_ny(h(17, 3, 0)), date(2026, 10, 16))                            # sábado de madrugada: el viernes
-        self.assertIsNone(ny.rueda_esperada_ny(h(17, 15, 0)))                                              # sábado a la tarde: nada que informar
+        self.assertEqual(ny.rueda_esperada_ny(h(17, 15, 0)), date(2026, 10, 16))                           # sábado a la tarde: el viernes
 
     def test_corte_de_datos(self):
         h = lambda dia, hh, mm: datetime(2026, 10, dia, hh, mm, tzinfo=timezone(timedelta(hours=-4)))
@@ -167,12 +167,12 @@ class LiquidezDeLasLineasD(unittest.TestCase):
 class Parametros(unittest.TestCase):
     def test_los_valores_de_fabrica_son_los_de_san_marino_salvo_el_piso(self):
         d, s = pd.defectos(), pm.defectos()
-        self.assertEqual(d.pop("dolar_piso_miles"), 100); s.pop("macd_piso_millones")
+        self.assertEqual(d.pop("dolar_piso_miles"), 20); s.pop("macd_piso_millones")
         self.assertEqual(d, s)
         self.assertEqual(len(pd.EDITABLES), 10)
 
     def test_el_piso_en_miles_de_dolares_pasa_a_millones_para_el_listado(self):
-        self.assertEqual(pd.de_params(pd.defectos())["piso_millones"], 0.1)
+        self.assertEqual(pd.de_params(pd.defectos())["piso_millones"], 0.02)
         self.assertEqual(pd.de_params(dict(pd.defectos(), dolar_piso_miles=2500))["piso_millones"], 2.5)
 
     def test_validacion_y_guardado_propio(self):
@@ -205,7 +205,7 @@ class Corrida(unittest.TestCase):
         self.items = [{"yahoo": "AAA", "nombre": "Empresa AAA", "simbolos": ["AAAD"]}, {"yahoo": "BBB", "nombre": "Empresa BBB", "simbolos": ["BBBD"]}]
         self.barras = {"AAA": barras_v(SUAVE[:74], fin - timedelta(days=73)),                   # cruzó hacia arriba hace 1 rueda con el Vortex alcista: listado 2
                        "BBB": barras_v(ONDA[:71], fin - timedelta(days=70))}                    # a 0,44% de cruzar: listado 1
-        self.liq = {"AAA": {"monto_dia": 500000.0, "volumen_dia": 20000.0, "linea": "AAAD"}, "BBB": {"monto_dia": 40000.0, "volumen_dia": 900.0, "linea": "BBBD"}}
+        self.liq = {"AAA": {"monto_dia": 500000.0, "volumen_dia": 20000.0, "linea": "AAAD"}, "BBB": {"monto_dia": 15000.0, "volumen_dia": 900.0, "linea": "BBBD"}}
         self.dir = tempfile.TemporaryDirectory(); self.addCleanup(self.dir.cleanup)
         self.pfile = os.path.join(self.dir.name, "p.json")
         self.guardados = []
@@ -236,8 +236,8 @@ class Corrida(unittest.TestCase):
         a = r["lista2"][0]
         self.assertEqual((a["nombre"], a["linea_d"], a["operable"], a["ruedas_desde_cruce"], a["vortex_alcista"]), ("Empresa AAA", "AAAD", True, 1, True))
         self.assertEqual(a["monto_dia_millones"], 0.5)
-        self.assertFalse(r["lista"][0]["operable"])                                                       # US$ 40 mil: por debajo del piso de 100 mil
-        self.assertEqual(r["fecha_datos"], "2026-10-13"); self.assertEqual(r["datos"]["fuente"], ny.NOMBRE); self.assertEqual(r["piso_millones"], 0.1)
+        self.assertFalse(r["lista"][0]["operable"])                                                       # US$ 15 mil: por debajo del piso de 20 mil
+        self.assertEqual(r["fecha_datos"], "2026-10-13"); self.assertEqual(r["datos"]["fuente"], ny.NOMBRE); self.assertEqual(r["piso_millones"], 0.02)
         self.assertIn("sp500_usd", r["vara"])                                                              # la vara de esta pantalla es el S&P 500 en dólares
         self.assertEqual({e["clave"]: e["valor"] for e in r["parametros"]["editables"]}, pd.defectos())
         self.assertEqual(r["contexto"]["origen"], "programada"); self.assertEqual(r["universo"]["especies"], 2)
@@ -282,9 +282,11 @@ class Corrida(unittest.TestCase):
         self.assertEqual((fn, etiqueta, r["funcion"]), ("sanmarinodolar", "SALTEADO", "sanmarinodolar")); self.assertIn("rueda de Nueva York", r["motivo"]); self.assertIn("12/10/2026", r["motivo"])
         self.assertFalse(os.path.exists(self.pfile))                                                      # un salteo no toca los parámetros guardados
 
-    def test_con_la_rueda_en_curso_se_saltea(self):
-        self.correr(["--programado"], ahora=datetime(2026, 10, 13, 12, 0, tzinfo=AR))                     # 11:00 en Nueva York
-        self.assertEqual(self.guardados[0][2], "SALTEADO"); self.assertIn("en curso", self.guardados[0][1]["motivo"])
+    def test_corrida_atrasada_con_la_rueda_en_curso_informa_la_anterior_y_lo_avisa(self):
+        self.correr(["--programado"], ahora=datetime(2026, 10, 14, 12, 0, tzinfo=AR))                     # la del martes 13 llegó el miércoles a las 11:00 de Nueva York
+        fn, r, etiqueta = self.guardados[0]
+        self.assertIsNone(etiqueta); self.assertFalse(r.get("salteado")); self.assertEqual(r["fecha_datos"], "2026-10-13")
+        self.assertTrue(any("llegó con atraso" in x and "13/10/2026" in x for x in r["avisos"]))
 
     def test_corrida_atrasada_de_madrugada_informa_la_rueda_anterior_y_lo_avisa(self):
         self.correr(["--programado"], ahora=datetime(2026, 10, 14, 2, 15, tzinfo=AR))                     # 01:15 en Nueva York del miércoles
@@ -325,7 +327,7 @@ class BacktestDolar(unittest.TestCase):
         p = sb.parametros(pd.defectos(), dolar=True)
         self.assertEqual((p["capital"], p["moneda"], p["piso_monto"], p["estrategia"]), (100_000, "USD", 0, "sanmarinodolar_listado2"))
         self.assertEqual((p["max_posiciones"], p["sizing"]), (3, "patrimonio")); self.assertAlmostEqual(p["fraccion"], 1 / 3)
-        self.assertEqual(p["sm"]["piso_millones"], 0.1); self.assertEqual(p["ventana_ruedas"], macd.ruedas_minimas(p["sm"]))
+        self.assertEqual(p["sm"]["piso_millones"], 0.02); self.assertEqual(p["ventana_ruedas"], macd.ruedas_minimas(p["sm"]))
         q = sb.parametros(pm.defectos())                                                            # el de San Marino no cambia: pesos, piso de 1.000 M
         self.assertEqual((q["capital"], q["piso_monto"], q.get("moneda")), (10_000_000, 1e9, None))
         with self.assertRaises(pd.ErrorParametro):
@@ -373,7 +375,7 @@ class BacktestDolar(unittest.TestCase):
 
     def test_la_variante_informativa_usa_solo_los_papeles_que_hoy_operan(self):
         so = self.correr()["comparacion_sanmarino"]["solo_operables_hoy"]
-        self.assertEqual((so["n_papeles"], so["piso_usd"]), (1, 100000.0))                          # solo T0 supera US$ 100 mil hoy
+        self.assertEqual((so["n_papeles"], so["piso_usd"]), (1, 20000.0))                           # solo T0 supera US$ 20 mil hoy
         self.assertIsNotNone(so["resumen"])
 
     def test_los_porcentajes_del_resumen_usan_el_capital_de_la_corrida(self):

@@ -172,8 +172,8 @@ class Salteo(unittest.TestCase):
         self.assertIn("feriado", m); self.assertIn("12/10/2026", m)
 
     def test_otros_motivos(self):
-        self.assertIn("fuera de la hora", self.motivo(ahora=datetime(2026, 10, 13, 16, 0, tzinfo=AR)))
-        self.assertIn("fuera de la hora", self.motivo(ahora=datetime(2026, 10, 17, 18, 0, tzinfo=AR)))      # sábado
+        self.assertIsNone(self.motivo(ahora=datetime(2026, 10, 13, 16, 0, tzinfo=AR), ref=date(2026, 10, 12)))     # rueda en curso: informa la anterior, completa
+        self.assertIsNone(self.motivo(ahora=datetime(2026, 10, 17, 18, 0, tzinfo=AR), ref=date(2026, 10, 16)))     # sábado: el viernes
         self.assertIn("no devolvió datos", self.motivo(ref=None))
         self.assertIn("solo 40 de 100", self.motivo(con=40))
         self.assertIn("incompleta", self.motivo(vol=0.2))
@@ -191,19 +191,28 @@ class Salteo(unittest.TestCase):
             self.assertIsNone(self.motivo(ahora=ahora, ref=date(2026, 10, 16)))
 
     def test_limites_de_la_ventana_de_atraso(self):
-        self.assertEqual(gi.rueda_esperada(datetime(2026, 10, 14, 10, 59, tzinfo=AR)), date(2026, 10, 13))       # hasta las 10:59 todavía no hay rueda en curso
-        self.assertIsNone(gi.rueda_esperada(datetime(2026, 10, 14, 11, 0, tzinfo=AR)))                          # desde las 11:00 la rueda está en curso: no se genera
-        self.assertIsNone(gi.rueda_esperada(datetime(2026, 10, 14, 17, 29, tzinfo=AR)))
+        self.assertEqual(gi.rueda_esperada(datetime(2026, 10, 14, 10, 59, tzinfo=AR)), date(2026, 10, 13))       # antes de la apertura: la rueda anterior
+        self.assertEqual(gi.rueda_esperada(datetime(2026, 10, 14, 11, 0, tzinfo=AR)), date(2026, 10, 13))        # rueda en curso (corrida atrasada al día siguiente): la anterior
+        self.assertEqual(gi.rueda_esperada(datetime(2026, 10, 14, 17, 29, tzinfo=AR)), date(2026, 10, 13))
         self.assertEqual(gi.rueda_esperada(datetime(2026, 10, 14, 17, 30, tzinfo=AR)), date(2026, 10, 14))      # cerrada: la de hoy
         self.assertEqual(gi.rueda_esperada(datetime(2026, 10, 14, 23, 59, tzinfo=AR)), date(2026, 10, 14))
-        self.assertIsNone(gi.rueda_esperada(datetime(2026, 10, 17, 18, 0, tzinfo=AR)))                          # sábado por la tarde: no hay nada que informar
+        self.assertEqual(gi.rueda_esperada(datetime(2026, 10, 17, 18, 0, tzinfo=AR)), date(2026, 10, 16))       # sábado por la tarde: el viernes
+
+    def test_corrida_del_dia_anterior_que_llega_con_la_rueda_en_curso_no_se_saltea(self):
+        # caso real: las corridas programadas del lunes 14/12/2026 GitHub las lanzó el martes 15/12 entre las 12:09 y las 12:36, con la rueda abierta
+        ahora = datetime(2026, 12, 15, 12, 9, tzinfo=AR)
+        self.assertEqual(gi.rueda_esperada(ahora), date(2026, 12, 14))
+        self.assertEqual(gi.corte_de_datos(ahora), date(2026, 12, 15))                                          # la vela de hoy (a medias) queda afuera
+        self.assertIsNone(self.motivo(ahora=ahora, ref=date(2026, 12, 14)))
+        self.assertIn("14/12/2026", gi.aviso_de_atraso(ahora)[0])
 
     def test_aviso_de_atraso(self):
         self.assertEqual(gi.aviso_de_atraso(self.MARTES), [])                                                    # a su hora: sin aviso
         self.assertEqual(gi.aviso_de_atraso(datetime(2026, 10, 13, 23, 42, tzinfo=AR)), [])                      # tarde pero el mismo día: informa la rueda de hoy, sin aviso
         a = gi.aviso_de_atraso(datetime(2026, 10, 14, 0, 15, tzinfo=AR))
         self.assertEqual(len(a), 1); self.assertIn("13/10/2026", a[0]); self.assertIn("00:15", a[0])
-        self.assertEqual(gi.aviso_de_atraso(datetime(2026, 10, 14, 15, 0, tzinfo=AR)), [])                      # no se genera: nada que avisar
+        a = gi.aviso_de_atraso(datetime(2026, 10, 14, 15, 0, tzinfo=AR))                                        # con la rueda en curso: informa la anterior y lo avisa
+        self.assertEqual(len(a), 1); self.assertIn("13/10/2026", a[0]); self.assertIn("15:00", a[0])
 
     def test_el_registro_de_salteo(self):
         class Rel:
@@ -322,9 +331,11 @@ class TestMain(unittest.TestCase):
         self.assertIsNone(etiqueta); self.assertFalse(r.get("salteado")); self.assertEqual(r["fecha_datos"], "2026-10-13")
         self.assertTrue(any("llegó con atraso" in x and "13/10/2026" in x for x in r["avisos"]))
 
-    def test_programada_en_plena_rueda_se_saltea(self):
-        self.correr(["--programado"], ahora=datetime(2026, 10, 14, 14, 0, tzinfo=AR))
-        self.assertEqual(self.guardados[0][2], "SALTEADO"); self.assertIn("fuera de la hora", self.guardados[0][1]["motivo"])
+    def test_programada_atrasada_en_plena_rueda_publica_la_rueda_anterior_y_lo_avisa(self):
+        self.correr(["--programado"], ahora=datetime(2026, 10, 14, 14, 0, tzinfo=AR))                           # la del martes 13 llegó el miércoles con la rueda abierta
+        fn, r, etiqueta = self.guardados[0]
+        self.assertIsNone(etiqueta); self.assertFalse(r.get("salteado")); self.assertEqual(r["fecha_datos"], "2026-10-13")
+        self.assertTrue(any("llegó con atraso" in x and "13/10/2026" in x for x in r["avisos"]))
 
     def test_programada_a_su_hora_no_lleva_aviso_de_atraso(self):
         self.correr(["--programado"])
