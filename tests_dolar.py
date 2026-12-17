@@ -293,6 +293,55 @@ class Corrida(unittest.TestCase):
         r = self.guardados[0][1]
         self.assertFalse(r.get("salteado")); self.assertEqual(r["fecha_datos"], "2026-10-13"); self.assertTrue(any("llegó con atraso" in x for x in r["avisos"]))
 
+    MIERCOLES_TEMPRANO = datetime(2026, 10, 14, 8, 0, tzinfo=AR)                                       # 07:00 en Nueva York: la segunda pasada, antes de la apertura
+
+    def test_segunda_pasada_publica_la_rueda_anterior_si_todavia_no_tiene_informe(self):
+        with mock.patch.object(gd, "rueda_ya_publicada", lambda esperada, key, carpeta=None, revisar=6: False):
+            self.correr(["--programado", "--repaso"], ahora=self.MIERCOLES_TEMPRANO)
+        fn, r, etiqueta = self.guardados[0]
+        self.assertIsNone(etiqueta); self.assertFalse(r.get("salteado")); self.assertEqual(r["fecha_datos"], "2026-10-13")
+        self.assertTrue(any("Segunda pasada" in x and "13/10/2026" in x for x in r["avisos"]))
+        self.assertFalse(any("llegó con atraso" in x for x in r["avisos"]))
+
+    def test_segunda_pasada_no_hace_nada_si_la_rueda_ya_tiene_informe(self):
+        pedidas = []
+        def ya(esperada, key, carpeta=None, revisar=6):
+            pedidas.append(esperada); return True
+        with mock.patch.object(gd, "rueda_ya_publicada", ya), mock.patch.object(gd, "bajar_historico", side_effect=AssertionError("no tiene que bajar nada")):
+            self.correr(["--programado", "--repaso"], ahora=self.MIERCOLES_TEMPRANO)
+        self.assertEqual(pedidas, [date(2026, 10, 13)]); self.assertEqual(self.guardados, [])
+
+    def test_segunda_pasada_con_yahoo_todavia_sin_la_rueda_no_publica_ni_saltea(self):
+        fin = date(2026, 10, 12)
+        b = {"AAA": barras_v(SUAVE[:74], fin - timedelta(days=73)), "BBB": barras_v(ONDA[:71], fin - timedelta(days=70))}
+        with mock.patch.object(gd, "rueda_ya_publicada", lambda esperada, key, carpeta=None, revisar=6: False):
+            self.correr(["--programado", "--repaso"], ahora=self.MIERCOLES_TEMPRANO, barras=b)
+            self.correr(["--programado", "--repaso"], ahora=self.MIERCOLES_TEMPRANO, barras={})
+        self.assertEqual(self.guardados, []); self.assertFalse(os.path.exists(self.pfile))
+
+    def test_el_repaso_mira_la_fecha_de_los_datos_y_no_la_del_archivo(self):
+        import generar
+        key = generar.derivar("una-clave-de-prueba-bien-larga", {"salt": "AAAAAAAAAAAAAAAAAAAAAA==", "iter": 1000})
+        d = self.dir.name
+        def escribir(archivo, r):
+            with open(os.path.join(d, archivo), "w", encoding="utf-8") as f:
+                json.dump(generar.cifrar(r, key), f)
+        escribir("2026-12-16-2255-sanmarinodolar-salteado.json", {"salteado": True, "fecha_datos": "2026-12-15"})
+        escribir("2026-12-16-2236-sanmarinodolar.json", {"fecha_datos": "2026-12-15"})                # corrida de la noche del 16 que salió con la rueda del 15
+        indice = [{"archivo": "2026-12-16-2255-sanmarinodolar-salteado.json", "fecha": "2026-12-16", "hora": "22:55", "funcion": "sanmarinodolar", "etiqueta": "SALTEADO"},
+                  {"archivo": "2026-12-16-2236-sanmarinodolar.json", "fecha": "2026-12-16", "hora": "22:36", "funcion": "sanmarinodolar"},
+                  {"archivo": "otro.json", "fecha": "2026-12-16", "hora": "22:00", "funcion": "informe"}]
+        with open(os.path.join(d, "indice.json"), "w", encoding="utf-8") as f:
+            json.dump(indice, f)
+        self.assertFalse(gd.rueda_ya_publicada(date(2026, 12, 16), key, d))
+        self.assertTrue(gd.rueda_ya_publicada(date(2026, 12, 15), key, d))
+        self.assertFalse(gd.rueda_ya_publicada(date(2026, 12, 15), b"x" * 32, d))                       # con otra clave no se puede leer: no cuenta como publicado
+        escribir("2026-12-17-0707-sanmarinodolar.json", {"fecha_datos": "2026-12-16"})
+        indice.insert(0, {"archivo": "2026-12-17-0707-sanmarinodolar.json", "fecha": "2026-12-17", "hora": "07:07", "funcion": "sanmarinodolar"})
+        with open(os.path.join(d, "indice.json"), "w", encoding="utf-8") as f:
+            json.dump(indice, f)
+        self.assertTrue(gd.rueda_ya_publicada(date(2026, 12, 16), key, d))
+
     def test_menos_de_la_mitad_de_los_papeles_con_datos_se_saltea(self):
         self.correr(["--programado"], barras={"AAA": self.barras["AAA"]}, ahora=self.MARTES)
         self.assertFalse(self.guardados[0][1].get("salteado"))                                            # 1 de 2 es justo la mitad: sale
@@ -449,10 +498,23 @@ class Workflow(unittest.TestCase):
         self.assertLessEqual(len(entradas), 10)                                                           # tope de GitHub para un workflow manual
         self.assertEqual(sorted(entradas), sorted(p["wf"] for p in self.pdef()))
         self.assertIn("cron: '30 21 * * 1-5'", wf)                                                        # 21:30 UTC: siempre después del cierre de Nueva York (21:00 UTC en invierno)
+        self.assertIn("cron: '0 11 * * 2-6'", wf)                                                         # segunda pasada de la mañana (martes a sábado)
+        self.assertIn('[ "$CRON" = "0 11 * * 2-6" ]; then EXTRA="--programado --repaso"', wf)
+        self.assertIn("CRON: ${{ github.event.schedule }}", wf)
+        self.assertNotIn("de fabrica 100", wf)
         for frag in ("CLAVE_ACCESO", "generar_sanmarino_dolar.py", "publicar_cambios.sh", "python tests_dolar.py", "group: caidas"):
             self.assertIn(frag, wf)
         for p in self.pdef():
             self.assertIn("inputs." + p["wf"], wf)
+
+    def test_la_pagina_manda_solo_los_valores_que_se_cambiaron(self):
+        html = leer("docs", "index.html")                                                                   # si mandara todos, un valor viejo del último informe volvería a quedar guardado
+        self.assertIn('o[p.wf]=TOCADOS_SD[p.k]?String(v[p.k]):""', html)
+        self.assertIn("SD_SUCIO=false;TOCADOS_SD={};resumenFormSD()", html)
+        self.assertIn("PDEF_SD.forEach(function(p){TOCADOS_SD[p.k]=true})", html)
+
+    def test_el_piso_guardado_es_el_que_eligio_el_dueno(self):
+        self.assertEqual(pd.cargar()["dolar_piso_miles"], 20)
 
     def test_la_pagina_tiene_la_pestana_y_su_panel(self):
         html = leer("docs", "index.html")

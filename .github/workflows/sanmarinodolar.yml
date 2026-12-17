@@ -3,6 +3,8 @@ name: Saint Marino Dolar (MACD)
 # Dos formas de correrlo:
 #   1) A demanda: boton "Correr ahora" de la pestana SAINT MARINO DOLAR (o Actions -> Saint Marino Dolar (MACD) -> Run workflow, donde se pueden cargar los parametros).
 #   2) Automatico: lunes a viernes a las 21:30 UTC (18:30 en Argentina en invierno de EE.UU.; 17:30 con el horario de verano de EE.UU.), con la rueda de Nueva York cerrada (cierra 16:00 hora de Nueva York).
+#      Segunda pasada: martes a sabado a las 11:00 UTC (08:00 en Argentina): si la rueda del dia habil anterior todavia no tiene informe (la de la noche salio SALTEADO porque Yahoo no la
+#      tenia, o GitHub no la corrio), la publica; si ya lo tiene, o Yahoo sigue sin la rueda, no hace nada (ni informe, ni salteo, ni mail).
 #      Comparte el grupo 'caidas' con los demas trabajos: nunca corren a la vez. Si ese dia Nueva York no tuvo rueda (feriado) o faltan datos, SALTEA y deja el aviso en la pagina (no falla).
 # Evalua el grafico de la bolsa de Nueva York (Yahoo Finance, en dolares) de los CEDEARs que Bull Market ofrece en dolares (cedears_dolar.json) y arma dos listados: (1) los que tienen la linea MACD por debajo de la senal
 # y a punto de cruzarla hacia arriba; (2) los que ya la cruzaron hacia arriba y 'despegaron' (confirmados por el Vortex). No usa BYMA para los precios. Lo cifra con CLAVE_ACCESO y lo publica en la misma pagina.
@@ -11,6 +13,8 @@ on:
   schedule:
     # Hora en UTC. Nueva York cierra 16:00 = 21:00 UTC en invierno (EST) y 20:00 UTC en verano (EDT): 21:30 UTC queda siempre despues del cierre.
     - cron: '30 21 * * 1-5'
+    # Segunda pasada de la manana (ver arriba). 11:00 UTC: Nueva York 06:00 o 07:00, antes de la apertura; el 16/12/2026 Yahoo no tenia la rueda del dia a las 20:54 de Nueva York y si a las 05:07 del dia siguiente.
+    - cron: '0 11 * * 2-6'
   workflow_dispatch:
     inputs:
       rapido:
@@ -38,7 +42,7 @@ on:
         required: false
         default: ''
       piso:
-        description: 'Piso de liquidez para marcar operable, miles de US$ operados hoy en la linea D del CEDEAR (vacio = el guardado; de fabrica 100)'
+        description: 'Piso de liquidez para marcar operable, miles de US$ operados hoy en la linea D del CEDEAR (vacio = el guardado; de fabrica 20)'
         required: false
         default: ''
       dist2:
@@ -94,6 +98,7 @@ jobs:
           GMAIL_USUARIO: ${{ secrets.GMAIL_USUARIO }}       # copia en claro por mail (correo.py); si no están cargados, no se manda
           GMAIL_CLAVE_APP: ${{ secrets.GMAIL_CLAVE_APP }}
           EVENTO: ${{ github.event_name }}
+          CRON: ${{ github.event.schedule }}
           P_RAPIDO: ${{ inputs.rapido }}
           P_LENTO: ${{ inputs.lento }}
           P_SENAL: ${{ inputs.senal }}
@@ -107,6 +112,7 @@ jobs:
         run: |
           EXTRA=""
           if [ "$EVENTO" = "schedule" ]; then EXTRA="--programado"; fi
+          if [ "$EVENTO" = "schedule" ] && [ "$CRON" = "0 11 * * 2-6" ]; then EXTRA="--programado --repaso"; fi
           python generar_sanmarino_dolar.py $EXTRA --rapido "$P_RAPIDO" --lento "$P_LENTO" --senal "$P_SENAL" --dias "$P_DIAS" --dist "$P_DIST" --bajo-cero "$P_BAJOCERO" --piso "$P_PISO" --dist2 "$P_DIST2" --ruedas-cruce "$P_RUEDASCRUCE" --vortex "$P_VORTEX"
       - name: Guardar en el repositorio
         id: guardar
