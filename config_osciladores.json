@@ -1,5 +1,7 @@
 {
   "_comentario": "Osciladores informativos de la ficha de cada activo en CANDIDATOS, SAN MARINO y SAINT MARINO DÓLAR (los lee osciladores.py; ninguna cifra está escrita en el código). No filtran ni cambian ninguna lista. Se calculan sobre máximos, mínimos y cierres ajustados de cada sistema (pesos en Candidatos y San Marino, el gráfico de Nueva York en US$ en Saint Marino Dólar). Lectura: por encima de 'sobrecompra' = sobrecompra; por debajo de 'sobreventa' = sobreventa; en el medio (o justo en el límite) = neutral. Si faltan ruedas, el valor queda vacío y la ficha dice «sin datos».",
   "williams_r": {"periodo": 14, "sobrecompra": -20, "sobreventa": -80},
-  "ultimate": {"periodos": [7, 14, 28], "pesos": [4, 2, 1], "sobrecompra": 70, "sobreventa": 30}
+  "ultimate": {"periodos": [7, 14, 28], "pesos": [4, 2, 1], "sobrecompra": 70, "sobreventa": 30},
+  "_comentario_pantalla": "Pantalla WILLIAMS (generar_williams.py): el informe guarda los máximos y mínimos de las últimas 'ruedas' ruedas y los cierres de las últimas 'historia' + 1, para que la página recalcule el %R con el período y los límites que se elijan ahí (sin volver a correr). El período más largo que se puede elegir en la página es ruedas − historia. El período y los límites de fábrica de la pantalla son los de 'williams_r'.",
+  "pantalla_williams": {"ruedas": 30, "historia": 5}
 }

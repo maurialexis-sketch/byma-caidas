@@ -139,7 +139,7 @@ class Envio(unittest.TestCase):
                 self.assertNotIn("correo.enviar", bloque, nombre)
 
     def test_los_workflows_pasan_los_secretos_del_correo(self):
-        for nombre in ("informe.yml", "sanmarino.yml", "sanmarinodolar.yml"):
+        for nombre in ("informe.yml", "sanmarino.yml", "sanmarinodolar.yml", "williams.yml"):
             with open(os.path.join(AQUI, ".github", "workflows", nombre), encoding="utf-8") as f:
                 w = f.read()
             self.assertIn("GMAIL_USUARIO: ${{ secrets.GMAIL_USUARIO }}", w, nombre)

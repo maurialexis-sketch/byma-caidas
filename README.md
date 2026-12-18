@@ -19,8 +19,8 @@ y podés instalar como app.
 5. En el celular (Chrome): abrir `https://TU-USUARIO.github.io/NOMBRE-DEL-REPO/`, escribir la clave, menú ⋮ →
    **Instalar app** / *Agregar a la pantalla de inicio*. La clave queda derivada en ese dispositivo; "Cerrar sesión" la borra.
 
-## Copia en claro por mail (CANDIDATOS, SAN MARINO, SAINT MARINO DÓLAR)
-Cada corrida de esas tres pestañas, además de publicar el informe cifrado, manda una copia **en claro** al Gmail del dueño (`correo.py`).
+## Copia en claro por mail (CANDIDATOS, SAN MARINO, SAINT MARINO DÓLAR, WILLIAMS)
+Cada corrida de esas cuatro pestañas, además de publicar el informe cifrado, manda una copia **en claro** al Gmail del dueño (`correo.py`).
 Sirve para que otra herramienta (por ejemplo un asistente con acceso a ese Gmail) lea las listas sin la clave de la página.
 - **Va solo por mail.** La copia en claro nunca se escribe en el repositorio ni en los logs de Actions (el repositorio es público). Si el envío
   falla, la corrida sigue: el informe ya quedó guardado cifrado y Actions muestra un aviso con el tipo de error, sin contenido.
@@ -374,3 +374,22 @@ El mismo backtest del listado 2 de San Marino (`sanmarino_bt.py`, mismas reglas:
 **Resultado del 26/11/2026** (2024-01-12 → 2026-11-25, 2,9 años; 228 operaciones cerradas y 3 abiertas): **−64,3%** contra **+19,3%** del S&P 500 en dólares: **no supera la vara**. Profit factor 0,55, 26% de ganadoras,
 drawdown −68,5%, 13 días de duración media. **Sin costos habría dado +0,4%** (profit factor 0,98): la señal no tiene ventaja antes de costos y los costos (≈1,4% por vuelta, 228 vueltas) hacen el resto. Una por una, las 2.999 señales dan
 −0,72% de media y −2,52% de mediana neto de costos. Por año: 2024 −2,6%, 2025 −52,0%, 2026 −23,8%. Con solo los 13 papeles que hoy operan en la línea D (informativo, con sesgo): −32,6%, profit factor 0,65.
+
+## Pestaña WILLIAMS (Williams %R de todas las acciones y CEDEARs)
+
+**Solo información, no es una señal de compra.** Muestra el Williams %R de la última rueda de cada papel, en **verde** los que están en **sobreventa** y en **rojo** los que están en **sobrecompra**.
+
+- **Qué papeles**: todas las acciones (paneles líder y general) y todos los CEDEARs que cotizan **en pesos** en BYMA, que es lo que se opera en Bull Market. La lista sale de los paneles de BYMA en cada corrida
+  (si BYMA no responde, de data912, y se avisa). Además, los **CEDEARs que Bull Market ofrece en dólares** (`cedears_dolar.json`, la lista del PDF, la misma de SAINT MARINO DÓLAR).
+  No hay una lista oficial de Bull Market que se pueda leer de forma automática: se toma todo lo que cotiza en BYMA. Bonos, ONs y letras no entran.
+- **Precios: Yahoo Finance.** Acciones y CEDEARs en pesos con la línea de BYMA en Yahoo (`<TICKER>.BA`): el %R del CEDEAR en pesos incluye el movimiento del dólar. CEDEARs en dólares con el gráfico de la empresa
+  en Nueva York (US$). Un papel con pocas operaciones puede tener máximos y mínimos pobres en Yahoo; por eso cada fila muestra lo operado (en pesos, la última rueda según Yahoo; en dólares, lo operado hoy en la línea D según data912).
+- **Cálculo**: %R de N ruedas = (máximo de N ruedas − cierre) ÷ (máximo − mínimo) × −100, de 0 a −100. Es la misma cuenta de las fichas (`osciladores.williams_r`). Por encima del límite de sobrecompra = sobrecompra;
+  por debajo del de sobreventa = sobreventa; en el límite o entre los dos = neutral. Muestra también el %R de la rueda anterior y si cruzó un límite entre ayer y hoy.
+- **Parámetros editables en la página**: período (de fábrica **14**, de 2 a 25 ruedas), sobrecompra (de fábrica **−20**) y sobreventa (de fábrica **−80**). Se recalcula al instante, sin volver a correr,
+  porque el informe trae los máximos y mínimos de las últimas 30 ruedas y los últimos 6 cierres de cada papel (`config_osciladores.json` → `pantalla_williams`). Lo que se elige queda guardado en ese dispositivo
+  y no cambia la corrida automática ni el mail, que usan los de fábrica (`config_osciladores.json` → `williams_r`, los mismos de las fichas). Filtros: grupo, zona y búsqueda por ticker o empresa.
+- **Corridas**: a demanda con «Correr ahora» (sin valores que cargar) y automática de lunes a viernes a las 22:15 UTC (19:15 en Argentina), con BYMA y Nueva York cerrados, más una segunda pasada a las 08:30
+  por si a la noche Yahoo no tenía la rueda. Si ningún grupo tiene la rueda que corresponde (feriado) o Yahoo no devuelve datos, **saltea y lo avisa**. Si un grupo está al día y otro no, publica con un aviso.
+- Copia en claro por mail (asunto «Caídas BYMA | Williams | AAAA-MM-DD»): los papeles en sobreventa y sobrecompra de cada grupo, con los valores de fábrica. El adjunto va sin las series de precios.
+

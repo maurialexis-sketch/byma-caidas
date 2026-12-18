@@ -1,0 +1,311 @@
+"""
+generar_williams.py — Informe de la pestaña WILLIAMS: el Williams %R de la última rueda de TODAS las acciones y CEDEARs que se operan en BYMA (lo que ofrece Bull Market),
+con los precios de Yahoo Finance. Solo información: no es un filtro de compra ni una recomendación. Publica el resultado CIFRADO en docs/data (funcion = «williams»).
+
+Tres grupos (cada fila dice de cuál es):
+  accion     acciones argentinas en pesos (paneles líder y general de BYMA)          → gráfico de Yahoo «<TICKER>.BA», en pesos
+  cedear     CEDEARs en pesos (panel de CEDEARs de BYMA)                              → gráfico de Yahoo «<TICKER>.BA», en pesos (incluye el efecto del dólar y del ratio)
+  cedear_ny  CEDEARs que Bull Market ofrece en dólares (cedears_dolar.json, del PDF)  → gráfico de la bolsa de Nueva York, en dólares (el mismo de SAINT MARINO DÓLAR)
+
+La lista de papeles en pesos sale de los paneles de BYMA (conector.universo; si BYMA no responde, de data912); los PRECIOS, siempre de Yahoo Finance.
+El informe guarda, de cada papel, los máximos y mínimos de las últimas ruedas y los últimos cierres (config_osciladores.json → pantalla_williams), así la página recalcula
+el %R con el período y los límites que se elijan ahí, sin volver a correr. El %R que viaja calculado (y el del mail) usa los de fábrica: config_osciladores.json → williams_r.
+
+    python generar_williams.py                      CLAVE_ACCESO en el entorno (en GitHub: un "secret")
+    python generar_williams.py --programado         corrida automática: si ningún grupo tiene la rueda que corresponde, saltea y avisa (no falla)
+    python generar_williams.py --programado --repaso  segunda pasada de la mañana: publica solo si la rueda anterior todavía no tiene informe completo
+    python generar_williams.py --cache c.json       guarda/usa el histórico bajado (desarrollo local)
+    python generar_williams.py --solo-claro r.json  escribe el resultado SIN cifrar y no publica (desarrollo local)
+"""
+import argparse, json, os, sys, time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta
+
+import backtest as bt
+import conector
+import correo, fuente_ny as ny, fuente_respaldo as fr, generar, generar_backtest as gb, generar_informe as gi, osciladores, reloj
+
+FUNCION = "williams"
+DIAS = 95                     # días corridos de histórico que se piden a Yahoo (~60 ruedas): alcanza para las ruedas que guarda el informe
+WORKERS = 4
+DECIMALES = 6                 # cifras significativas de los precios que viajan en el informe (con períodos cortos el rango es chico: con 5 el %R se movía una décima)
+GRUPOS = {"accion": {"nombre": "Acciones argentinas", "moneda": "ARS", "fuente": "Yahoo Finance (.BA, en pesos)"},
+          "cedear": {"nombre": "CEDEARs en pesos", "moneda": "ARS", "fuente": "Yahoo Finance (.BA, en pesos)"},
+          "cedear_ny": {"nombre": "CEDEARs en dólares (gráfico de Nueva York)", "moneda": "USD", "fuente": ny.NOMBRE}}
+AVISO = "Solo información: el Williams %R dice dónde cerró cada papel dentro de su rango reciente. No es una señal de compra o venta por sí solo."
+NOTA = ("Precios de Yahoo Finance. Acciones y CEDEARs en pesos: la línea de BYMA en Yahoo («.BA»); el %R del CEDEAR en pesos incluye el movimiento del dólar. "
+        "CEDEARs en dólares: el gráfico de la bolsa de Nueva York de la empresa (no el CEDEAR). Un papel con pocas operaciones puede tener máximos y mínimos pobres en Yahoo y un %R poco confiable.")
+
+
+def anotar(texto, nivel="warning"):
+    """Aviso visible en la corrida de GitHub Actions (anotación y resumen) sin hacerla fallar."""
+    print(f"::{nivel} title=Williams::{texto}")
+    resumen = os.environ.get("GITHUB_STEP_SUMMARY")
+    if resumen:
+        with open(resumen, "a", encoding="utf-8") as f:
+            f.write(f"### Williams\n\n{texto}\n")
+
+
+def config_pantalla(cfg=None):
+    """{'periodo', 'sobrecompra', 'sobreventa', 'ruedas', 'historia', 'periodo_max'} validado, de config_osciladores.json."""
+    cfg = cfg or osciladores.cargar()
+    w, p = cfg["williams_r"], cfg.get("pantalla_williams") or {}
+    ruedas, historia = p.get("ruedas"), p.get("historia")
+    if not (osciladores._entero(ruedas, 3) and osciladores._entero(historia, 0) and ruedas - historia >= 2):
+        raise ValueError("config_osciladores.json: 'pantalla_williams' tiene que tener 'ruedas' y 'historia' enteros con ruedas − historia >= 2")
+    if w["periodo"] > ruedas - historia:
+        raise ValueError(f"config_osciladores.json: el período de fábrica del %R ({w['periodo']}) no entra en la pantalla (ruedas − historia = {ruedas - historia})")
+    return {"periodo": w["periodo"], "sobrecompra": w["sobrecompra"], "sobreventa": w["sobreventa"], "ruedas": ruedas, "historia": historia, "periodo_max": ruedas - historia}
+
+
+def sig(x, d=DECIMALES):
+    """Redondeo a 'd' cifras significativas (enteros quedan enteros)."""
+    if x is None:
+        return None
+    y = float(f"{x:.{d}g}")
+    return int(y) if y == int(y) and abs(y) < 1e15 else y
+
+
+def williams_en(h, l, c, n, atras=0):
+    """%R de la rueda que está 'atras' ruedas antes de la última (0 = la última). Mismas listas alineadas por el final (h y l pueden ser más largas que c)."""
+    if atras >= len(c):
+        return None
+    altos, bajos, cierre = h[:len(h) - atras], l[:len(l) - atras], c[len(c) - 1 - atras]
+    return osciladores.williams_r(altos, bajos, [cierre] * n, n)      # la cuenta de las fichas; de los cierres solo usa el último (c puede ser más corta que h y l)
+
+
+def cambio(hoy, ayer, sc, sv):
+    """Qué pasó entre ayer y hoy respecto de los límites: 'sale_sobreventa' (estaba por debajo de sobreventa y hoy no), 'entra_sobreventa', 'sale_sobrecompra', 'entra_sobrecompra' o None."""
+    if hoy is None or ayer is None:
+        return None
+    if ayer < sv <= hoy:
+        return "sale_sobreventa"
+    if hoy < sv <= ayer:
+        return "entra_sobreventa"
+    if ayer > sc >= hoy:
+        return "sale_sobrecompra"
+    if hoy > sc >= ayer:
+        return "entra_sobrecompra"
+    return None
+
+
+def fila(papel, grupo, cp, extra=None):
+    """La fila de un papel: sus últimas ruedas (para que la página recalcule) y el %R de fábrica de hoy y de ayer con su lectura. None si no tiene ruedas suficientes."""
+    if len(papel.c) < 2:
+        return None
+    r, k = cp["ruedas"], cp["historia"] + 1
+    wr = williams_en(papel.h, papel.l, papel.c, cp["periodo"])
+    ant = williams_en(papel.h, papel.l, papel.c, cp["periodo"], 1)
+    r2 = lambda x: None if x is None else round(x, 2)
+    out = {"t": papel.ticker, "g": grupo, "f": str(papel.f[-1]), "cierre": sig(papel.c[-1]),
+           "h": [sig(x) for x in papel.h[-r:]], "l": [sig(x) for x in papel.l[-r:]], "c": [sig(x) for x in papel.c[-k:]],
+           "wr": r2(wr), "wr_ant": r2(ant), "lectura": osciladores.lectura(wr, cp["sobrecompra"], cp["sobreventa"]),
+           "cambio": cambio(wr, ant, cp["sobrecompra"], cp["sobreventa"])}
+    if papel.ajustes:
+        out["ajustes"] = [{"fecha": a["fecha"], "razon": a["razon"], "tipo": a["tipo"]} for a in papel.ajustes[-2:]]
+    out.update(extra or {})
+    return out
+
+
+def resumen_grupo(filas, grupo):
+    """Cuántos hay en cada zona (con los valores de fábrica) y la rueda de referencia del grupo (la de la mayoría de los papeles)."""
+    propias = [f for f in filas if f["g"] == grupo]
+    fechas = {}
+    for f in propias:
+        fechas[f["f"]] = fechas.get(f["f"], 0) + 1
+    ref = max(fechas, key=lambda d: (fechas[d], d)) if fechas else None
+    cuenta = {z: sum(1 for f in propias if f["lectura"] == z) for z in ("sobreventa", "neutral", "sobrecompra")}
+    return {**GRUPOS[grupo], "fecha": ref, "con_datos": len(propias), "sin_datos_en_la_fecha": sum(1 for f in propias if f["f"] != ref), **cuenta}
+
+
+def bajar(pedidos, cache=None):
+    """{(grupo, ticker): velas} con pedidos en paralelo y un segundo pase de a uno para los que fallaron; también la lista de los que no respondieron."""
+    if cache and os.path.exists(cache):
+        with open(cache, encoding="utf-8") as f:
+            c = json.load(f)
+        gb.log(f"Histórico leído de la caché ({len(c['barras'])} papeles).")
+        return {tuple(k.split("|", 1)): v for k, v in c["barras"].items()}, [tuple(x) for x in c["fallidos"]]
+
+    def uno(gt):
+        g, t = gt
+        try:
+            if g == "cedear_ny":
+                return ny.get_daily_ohlc(t, DIAS)
+            return fr._velas(fr._yahoo(t, DIAS), DIAS, None)
+        except Exception as e:
+            return e
+    t0 = time.time()
+    with ThreadPoolExecutor(WORKERS) as ex:
+        res = list(ex.map(uno, pedidos))
+    res = [uno(p) if isinstance(r, Exception) else r for p, r in zip(pedidos, res)]
+    barras = {p: r for p, r in zip(pedidos, res) if not isinstance(r, Exception) and r}
+    fallidos = [p for p, r in zip(pedidos, res) if isinstance(r, Exception)]
+    gb.log(f"Yahoo Finance: {len(barras)} papeles con datos, {len(fallidos)} sin respuesta, {len(pedidos) - len(barras) - len(fallidos)} que Yahoo no tiene, {time.time() - t0:.0f} s.")
+    if cache:
+        with open(cache, "w", encoding="utf-8") as f:
+            json.dump({"barras": {f"{g}|{t}": v for (g, t), v in barras.items()}, "fallidos": fallidos}, f)
+    return barras, fallidos
+
+
+def armar(filas, cp, rel, origen, universo, avisos, datos):
+    """Diccionario del informe."""
+    grupos = {g: resumen_grupo(filas, g) for g in GRUPOS}
+    fechas = [g["fecha"] for g in grupos.values() if g["fecha"]]
+    filas = sorted(filas, key=lambda f: (f["wr"] is None, f["wr"] if f["wr"] is not None else 0, f["g"], f["t"]))
+    return {"funcion": FUNCION, "generado": rel.ahora().isoformat(timespec="seconds"), "fecha_datos": max(fechas) if fechas else None, "aviso": AVISO, "nota": NOTA,
+            "grupos": grupos, "universo": universo, "filas": filas, "avisos": avisos, "datos": datos,
+            "criterios": {"williams_r": {"periodo": cp["periodo"], "sobrecompra": cp["sobrecompra"], "sobreventa": cp["sobreventa"]},
+                          "ruedas": cp["ruedas"], "historia": cp["historia"], "periodo_max": cp["periodo_max"]},
+            "contexto": {"hora_mercado": rel.ahora().isoformat(timespec="seconds"), "fuente_hora": rel.fuente, "origen": origen, "advertencias": []}}
+
+
+def armar_salteado(motivo, rel, cp, datos=None):
+    """Registro (cifrado como cualquier informe) que avisa en la página que ese día no se generó informe, y por qué."""
+    ahora = rel.ahora().isoformat(timespec="seconds")
+    return {"funcion": FUNCION, "salteado": True, "motivo": motivo, "generado": ahora, "fecha_datos": None, "datos": datos or {},
+            "criterios": {"williams_r": {"periodo": cp["periodo"], "sobrecompra": cp["sobrecompra"], "sobreventa": cp["sobreventa"]}},
+            "contexto": {"hora_mercado": ahora, "fuente_hora": rel.fuente, "origen": "programada", "advertencias": []}}
+
+
+def esperadas(ahora):
+    """La rueda que debería tener cada grupo en una corrida programada: Buenos Aires para los dos en pesos, Nueva York para el de dólares."""
+    ar, nyr = gi.rueda_esperada(ahora), ny.rueda_esperada_ny(ny.hora_ny(ahora))
+    return {"accion": ar, "cedear": ar, "cedear_ny": nyr}
+
+
+def grupos_al_dia(grupos, esp):
+    """Los grupos cuya rueda de referencia ya es la esperada (o posterior)."""
+    return [g for g, x in grupos.items() if x.get("fecha") and esp.get(g) and date.fromisoformat(x["fecha"]) >= esp[g]]
+
+
+def ya_publicada(esp, key, carpeta=None, revisar=4):
+    """Segunda pasada: ¿alguno de los últimos informes de Williams (no los salteos) ya tiene la rueda esperada en los tres grupos? Se mira la fecha de los datos dentro del informe."""
+    carpeta = carpeta or generar.DATOS
+    ruta = os.path.join(carpeta, "indice.json")
+    if not os.path.exists(ruta):
+        return False
+    with open(ruta, encoding="utf-8") as f:
+        indice = json.load(f)
+    for e in [e for e in indice if e.get("funcion") == FUNCION and not e.get("etiqueta")][:revisar]:
+        try:
+            with open(os.path.join(carpeta, e["archivo"]), encoding="utf-8") as f:
+                r = generar.descifrar(json.load(f), key)
+        except Exception:
+            continue
+        if len(grupos_al_dia(r.get("grupos") or {}, esp)) == len(GRUPOS):
+            return True
+    return False
+
+
+def motivo_de_salteo(grupos, esp, n_pedidos, n_con_datos):
+    """Corrida programada: por qué no corresponde publicar (texto), o None."""
+    if not n_con_datos:
+        return "Yahoo Finance no devolvió datos de precios: no se puede generar el informe."
+    if not grupos_al_dia(grupos, esp):
+        return ("Ningún grupo tiene todavía la rueda que corresponde (acciones y CEDEARs en pesos: " + f"{esp['accion']:%d/%m/%Y}; Nueva York: {esp['cedear_ny']:%d/%m/%Y}). "
+                "Pudo ser feriado o Yahoo todavía no publicó el cierre.")
+    if n_con_datos < 0.5 * n_pedidos:
+        return f"Yahoo Finance respondió con datos para solo {n_con_datos} de {n_pedidos} papeles: el informe saldría incompleto."
+    return None
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Informe WILLIAMS (%R de todas las acciones y CEDEARs, precios de Yahoo Finance), cifrado y publicado en docs/data")
+    ap.add_argument("--cache", help="archivo JSON para guardar/leer el histórico (desarrollo local)")
+    ap.add_argument("--solo-claro", metavar="ARCHIVO", help="escribe el resultado sin cifrar y no publica (desarrollo local)")
+    ap.add_argument("--programado", action="store_true", help="corrida automática: si ningún grupo tiene la rueda que corresponde, la saltea y lo avisa (no falla)")
+    ap.add_argument("--repaso", action="store_true", help="con --programado: segunda pasada de la mañana; publica solo si la rueda anterior todavía no tiene informe completo")
+    a = ap.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8")
+    contrasena = os.environ.get("CLAVE_ACCESO", "")           # (la contraseña de cifrado: no reasignar este nombre en ningún bucle)
+    if not a.solo_claro and len(contrasena) < generar.MIN_CLAVE:
+        sys.exit(f"Falta CLAVE_ACCESO (mínimo {generar.MIN_CLAVE} caracteres). Sin clave no se publica nada.")
+    cp = config_pantalla()
+    origen = "programada" if a.programado else "manual"
+    repaso = a.programado and a.repaso
+
+    rel = reloj.Reloj()
+    try:
+        rel.sincronizar()
+    except reloj.RelojError as ex:
+        if not a.programado:
+            raise
+        rel = gi.RelojServidor()
+        gb.log(f"AVISO: {ex}; se usa el reloj del servidor.")
+    ahora = rel.ahora()
+    ahora_ny = ny.hora_ny(ahora)
+    esp = esperadas(ahora)
+    corte = {"accion": gi.corte_de_datos(ahora), "cedear": gi.corte_de_datos(ahora), "cedear_ny": ny.corte_de_datos_ny(ahora_ny)}
+    gb.log(f"Hora de mercado: {ahora.isoformat(timespec='seconds')} — {rel.fuente}. Se usan velas anteriores al {corte['accion']} (pesos) y al {corte['cedear_ny']} (Nueva York).")
+    if repaso and not a.solo_claro and ya_publicada(esp, generar.derivar(contrasena, generar.cargar_meta())):
+        gb.log("Segunda pasada: la rueda anterior ya tiene informe completo. No se hace nada.")
+        return
+
+    avisos, datos = [], {"fuente_precios": "Yahoo Finance"}
+    especies = conector.universo()                                          # {ticker: 'accion' | 'cedear'}, solo líneas en pesos
+    datos["fuente_lista"] = "data912 (BYMA no respondió)" if conector.FUENTE == "respaldo" else "paneles de BYMA"
+    if conector.FUENTE == "respaldo":
+        avisos.append("La lista de papeles en pesos salió de data912 porque los paneles de BYMA no respondieron. Los precios son de Yahoo Finance igual.")
+    items_ny = ny.universo()
+    pedidos = [(tipo, t) for t, tipo in sorted(especies.items())] + [("cedear_ny", e["yahoo"]) for e in items_ny]
+    gb.log(f"Universo: {sum(1 for g, _ in pedidos if g == 'accion')} acciones y {sum(1 for g, _ in pedidos if g == 'cedear')} CEDEARs en pesos, {len(items_ny)} CEDEARs en dólares.")
+    barras, fallidos = bajar(pedidos, a.cache)
+
+    liq = ny.liquidez_cedears(items_ny)
+    nombre = {e["yahoo"]: e["nombre"] for e in items_ny}
+    lineas = {e["yahoo"]: e["simbolos"] for e in items_ny}
+    filas, sin_datos = [], []
+    for (g, t), b in barras.items():
+        p = bt.Papel(t, "cedear" if g != "accion" else "accion", b, corte[g])
+        if g == "cedear_ny":
+            l = liq.get(t)
+            extra = {"nombre": nombre.get(t), "lineas_d": lineas.get(t, []), "monto_miles_usd": None if not l else round(l["monto_dia"] / 1000, 1)}
+        else:
+            extra = {"monto_millones": round(p.monto[-1] / 1e6, 1) if p.monto else None}
+        f = fila(p, g, cp, extra)
+        if f:
+            filas.append(f)
+        else:
+            sin_datos.append(t)
+    if not liq:
+        avisos.append("No se pudo consultar lo operado hoy en las líneas en dólares de BYMA: los CEDEARs en dólares salen sin monto.")
+    grupos = {g: resumen_grupo(filas, g) for g in GRUPOS}
+    universo = {"pedidos": len(pedidos), "con_datos": len(filas), "sin_respuesta": [t for _, t in fallidos], "sin_datos_en_yahoo": sorted(sin_datos + [t for (g, t) in pedidos if (g, t) not in barras and (g, t) not in fallidos])}
+    for g, x in grupos.items():
+        if x["fecha"] and esp.get(g) and date.fromisoformat(x["fecha"]) < esp[g]:
+            avisos.append(f"{x['nombre']}: los datos llegan hasta la rueda del {date.fromisoformat(x['fecha']):%d/%m/%Y}; Yahoo todavía no tenía la del {esp[g]:%d/%m/%Y}.")
+    if fallidos:
+        avisos.append(f"Yahoo Finance no respondió para {len(fallidos)} papeles: no están en la lista.")
+
+    if a.programado:
+        motivo = motivo_de_salteo(grupos, esp, len(pedidos), len(filas))
+        if motivo:
+            if repaso:
+                gb.log("Segunda pasada: " + motivo + " No se publica nada.")
+                return
+            out = armar_salteado(motivo, rel, cp, datos)
+            anotar("SALTEADO: " + motivo)
+            if a.solo_claro:
+                with open(a.solo_claro, "w", encoding="utf-8") as f:
+                    json.dump(out, f, ensure_ascii=False, indent=1)
+            else:
+                gb.log("Guardado cifrado (aviso de informe salteado): docs/data/" + generar.guardar(FUNCION, out, generar.derivar(contrasena, generar.cargar_meta()), etiqueta="SALTEADO"))
+                correo.enviar(out, gb.log)
+            return
+        if repaso:
+            avisos.append("Segunda pasada de la mañana: la corrida de la noche no encontró en Yahoo la rueda del día (o no llegó a correr).")
+
+    out = armar(filas, cp, rel, origen, universo, avisos, datos)
+    if a.solo_claro:
+        with open(a.solo_claro, "w", encoding="utf-8") as f:
+            json.dump(out, f, ensure_ascii=False, indent=1)
+        gb.log(f"Resultado SIN cifrar escrito en {a.solo_claro} (no subir a ningún repositorio).")
+    else:
+        archivo = generar.guardar(FUNCION, out, generar.derivar(contrasena, generar.cargar_meta()))
+        gb.log(f"Guardado cifrado: docs/data/{archivo}")
+        correo.enviar(out, gb.log)                                         # copia en claro SOLO por mail, sin las series (ver correo.py)
+    print("WILLIAMS: " + "; ".join(f"{x['nombre']} {x['con_datos']} papeles al {x['fecha'] or '-'}" for x in out["grupos"].values()))   # solo cantidades: nada de tickers en el log
+
+
+if __name__ == "__main__":
+    main()
