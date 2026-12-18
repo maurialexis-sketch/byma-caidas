@@ -1,0 +1,244 @@
+"""Pruebas de WILLIAMS (%R de todas las acciones y CEDEARs con precios de Yahoo; generador, mail, workflow y página):  python tests_williams.py"""
+import json, math, os, re, shutil, subprocess, sys, tempfile, unittest
+from datetime import date, datetime, timedelta
+from unittest import mock
+
+import backtest as bt
+import correo
+import generar_williams as gw
+import osciladores
+from tests_backtest import barras
+from tests_macd import RelojFalso
+
+AQUI = os.path.dirname(os.path.abspath(__file__))
+AR = bt.AR
+
+
+def leer(*ruta):
+    with open(os.path.join(AQUI, *ruta), encoding="utf-8") as f:
+        return f.read()
+
+
+def onda(n, base=100.0, amp=0.08, fase=0.0):
+    return [base * (1 + amp * math.sin(k / 3.0 + fase)) for k in range(n)]
+
+
+def velas_hasta(cierres, fin):
+    return barras(cierres, inicio=fin - timedelta(days=len(cierres) - 1))
+
+
+CP = gw.config_pantalla()
+
+
+class Configuracion(unittest.TestCase):
+    def test_los_de_fabrica_son_los_de_las_fichas(self):
+        w = osciladores.cargar()["williams_r"]
+        self.assertEqual((CP["periodo"], CP["sobrecompra"], CP["sobreventa"]), (w["periodo"], w["sobrecompra"], w["sobreventa"]))
+        self.assertEqual((CP["periodo"], CP["sobrecompra"], CP["sobreventa"]), (14, -20, -80))
+        self.assertEqual(CP["periodo_max"], CP["ruedas"] - CP["historia"])
+        self.assertGreaterEqual(CP["periodo_max"], CP["periodo"])
+
+    def test_config_invalida(self):
+        cfg = json.loads(leer("config_osciladores.json"))
+        cfg["pantalla_williams"] = {"ruedas": 10, "historia": 5}          # período de fábrica 14 no entra
+        with self.assertRaises(ValueError):
+            gw.config_pantalla(cfg)
+        cfg["pantalla_williams"] = {"ruedas": 3, "historia": 2}
+        with self.assertRaises(ValueError):
+            gw.config_pantalla(cfg)
+
+
+class Fila(unittest.TestCase):
+    def papel(self, n=60, fase=0.0):
+        return bt.Papel("XYZ", "accion", velas_hasta(onda(n, fase=fase), date(2025, 3, 7)))
+
+    def test_el_wr_es_el_de_las_fichas_hoy_y_ayer(self):
+        p = self.papel()
+        f = gw.fila(p, "accion", CP)
+        hoy = osciladores.williams_r(p.h, p.l, p.c, 14)
+        ayer = osciladores.williams_r(p.h[:-1], p.l[:-1], p.c[:-1], 14)
+        self.assertAlmostEqual(f["wr"], round(hoy, 2))
+        self.assertAlmostEqual(f["wr_ant"], round(ayer, 2))
+        self.assertEqual(f["lectura"], osciladores.lectura(hoy, -20, -80))
+        self.assertEqual(f["f"], "2025-03-07")
+
+    def test_las_series_alcanzan_para_recalcular(self):
+        p = self.papel()
+        f = gw.fila(p, "accion", CP)
+        self.assertEqual(len(f["h"]), CP["ruedas"]); self.assertEqual(len(f["l"]), CP["ruedas"]); self.assertEqual(len(f["c"]), CP["historia"] + 1)
+        for n in (2, 9, 14, CP["periodo_max"]):                         # con las series redondeadas, el %R da lo mismo que con todo el histórico
+            for atras in range(CP["historia"] + 1):
+                completo = gw.williams_en(p.h, p.l, p.c, n, atras)
+                corto = gw.williams_en(f["h"], f["l"], f["c"], n, atras)
+                self.assertAlmostEqual(completo, corto, delta=0.02, msg=(n, atras))
+
+    def test_papel_corto(self):
+        p = bt.Papel("XYZ", "accion", velas_hasta(onda(8), date(2025, 3, 7)))
+        f = gw.fila(p, "accion", CP)
+        self.assertIsNone(f["wr"]); self.assertIsNone(f["lectura"])
+        self.assertIsNone(gw.fila(bt.Papel("X", "accion", velas_hasta([100.0], date(2025, 3, 7))), "accion", CP))
+
+    def test_sig(self):
+        self.assertEqual(gw.sig(123456.78), 123457); self.assertEqual(gw.sig(0.01234567), 0.0123457); self.assertIsNone(gw.sig(None))
+
+    def test_cambio(self):
+        self.assertEqual(gw.cambio(-70, -85, -20, -80), "sale_sobreventa")
+        self.assertEqual(gw.cambio(-85, -70, -20, -80), "entra_sobreventa")
+        self.assertEqual(gw.cambio(-30, -10, -20, -80), "sale_sobrecompra")
+        self.assertEqual(gw.cambio(-10, -30, -20, -80), "entra_sobrecompra")
+        self.assertIsNone(gw.cambio(-50, -60, -20, -80)); self.assertIsNone(gw.cambio(None, -60, -20, -80))
+        self.assertEqual(gw.cambio(-80, -85, -20, -80), "sale_sobreventa")   # justo en el límite = neutral (como osciladores.lectura)
+
+
+class Corrida(unittest.TestCase):
+    """De punta a punta con datos falsos: lista de BYMA, Yahoo .BA y Nueva York simulados."""
+    def correr(self, ahora, args, fin_ar, fin_ny, yahoo_falla=()):
+        self.d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.d)
+        salida = os.path.join(self.d, "r.json")
+        especies = {"GGAL": "accion", "YPFD": "accion", "AAPL": "cedear", "KO": "cedear"}
+        items = [{"yahoo": "MSFT", "simbolos": ["MSFTD"], "nombre": "Microsoft"}, {"yahoo": "NVDA", "simbolos": ["NVDAD"], "nombre": "Nvidia"}]
+
+        def yahoo(t, dias):
+            if t in yahoo_falla:
+                raise gw.fr.requests.ConnectionError("x")
+            k = sorted(especies).index(t)
+            return [{"date": str(datetime.fromtimestamp(b["t"], AR).date()), **{c: b[c] for c in "ohlcv"}} for b in velas_hasta(onda(60, fase=k), fin_ar)]
+        patches = [mock.patch.object(gw.reloj, "Reloj", lambda: RelojFalso(ahora)), mock.patch.object(gw.conector, "universo", lambda: dict(especies)),
+                   mock.patch.object(gw.fr, "_yahoo", yahoo), mock.patch.object(gw.ny, "universo", lambda ruta=None: items),
+                   mock.patch.object(gw.ny, "get_daily_ohlc", lambda t, d=400, c=None: velas_hasta(onda(60, fase=3 if t == "MSFT" else 5), fin_ny)),
+                   mock.patch.object(gw.ny, "liquidez_cedears", lambda it: {"MSFT": {"monto_dia": 45000.0, "volumen_dia": 10, "linea": "MSFTD"}}),
+                   mock.patch.object(gw, "anotar", lambda t, n="warning": None), mock.patch.object(gw.correo, "enviar", lambda out, log=print: False),
+                   mock.patch.object(sys, "argv", ["generar_williams.py", "--solo-claro", salida] + args)]
+        for p in patches:
+            p.start(); self.addCleanup(p.stop)
+        gw.main()
+        if not os.path.exists(salida):
+            return None
+        with open(salida, encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_informe_completo(self):
+        ahora = datetime(2025, 3, 7, 20, 0, tzinfo=AR)                    # viernes 20:00 AR = 18:00 en Nueva York: las dos ruedas cerradas
+        r = self.correr(ahora, [], date(2025, 3, 7), date(2025, 3, 7))
+        self.assertEqual(r["funcion"], "williams")
+        self.assertEqual({f["t"] for f in r["filas"]}, {"GGAL", "YPFD", "AAPL", "KO", "MSFT", "NVDA"})
+        self.assertEqual(r["grupos"]["accion"]["con_datos"], 2); self.assertEqual(r["grupos"]["cedear"]["con_datos"], 2); self.assertEqual(r["grupos"]["cedear_ny"]["con_datos"], 2)
+        msft = next(f for f in r["filas"] if f["t"] == "MSFT")
+        self.assertEqual(msft["monto_miles_usd"], 45.0); self.assertEqual(msft["nombre"], "Microsoft"); self.assertEqual(msft["lineas_d"], ["MSFTD"])
+        self.assertEqual(r["criterios"]["williams_r"], {"periodo": 14, "sobrecompra": -20, "sobreventa": -80})
+        for f in r["filas"]:
+            self.assertEqual(f["lectura"], osciladores.lectura(f["wr"], -20, -80))
+        wrs = [f["wr"] for f in r["filas"]]
+        self.assertEqual(wrs, sorted(wrs))                                # de más vendido a más comprado
+
+    def test_programado_sin_la_rueda_saltea(self):
+        ahora = datetime(2025, 3, 10, 22, 0, tzinfo=AR)                   # lunes con todo cerrado; los datos llegan al viernes 7
+        r = self.correr(ahora, ["--programado"], date(2025, 3, 7), date(2025, 3, 7))
+        self.assertTrue(r["salteado"]); self.assertIn("rueda", r["motivo"])
+
+    def test_programado_con_un_grupo_al_dia_publica_con_aviso(self):
+        ahora = datetime(2025, 3, 10, 22, 0, tzinfo=AR)
+        r = self.correr(ahora, ["--programado"], date(2025, 3, 10), date(2025, 3, 7))    # Nueva York atrasada
+        self.assertFalse(r.get("salteado"))
+        self.assertTrue(any("Nueva York" in a or "dólares" in a for a in r["avisos"]), r["avisos"])
+
+    def test_repaso_sin_la_rueda_no_publica_nada(self):
+        ahora = datetime(2025, 3, 11, 8, 30, tzinfo=AR)                  # martes 08:30: esperada = lunes 10
+        self.assertIsNone(self.correr(ahora, ["--programado", "--repaso"], date(2025, 3, 7), date(2025, 3, 7)))
+
+    def test_yahoo_que_no_responde(self):
+        ahora = datetime(2025, 3, 7, 20, 0, tzinfo=AR)
+        r = self.correr(ahora, [], date(2025, 3, 7), date(2025, 3, 7), yahoo_falla=("KO",))
+        self.assertNotIn("KO", {f["t"] for f in r["filas"]}); self.assertIn("KO", r["universo"]["sin_respuesta"])
+        self.assertTrue(any("no respondió" in a for a in r["avisos"]))
+
+    def test_sin_clave_no_publica(self):
+        with mock.patch.object(sys, "argv", ["generar_williams.py"]), mock.patch.dict(os.environ, {"CLAVE_ACCESO": ""}):
+            with self.assertRaises(SystemExit):
+                gw.main()
+
+
+class SegundaPasada(unittest.TestCase):
+    def test_ya_publicada_mira_los_tres_grupos(self):
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        key = gw.generar.derivar("una-clave-de-prueba-bien-larga", gw.generar.cargar_meta(d))
+        esp = {"accion": date(2025, 3, 10), "cedear": date(2025, 3, 10), "cedear_ny": date(2025, 3, 10)}
+        def informe(f_ny, hora):
+            return {"funcion": "williams", "contexto": {"hora_mercado": f"2025-03-11T{hora}:00-03:00"},
+                    "grupos": {"accion": {"fecha": "2025-03-10"}, "cedear": {"fecha": "2025-03-10"}, "cedear_ny": {"fecha": f_ny}}}
+        gw.generar.guardar("williams", informe("2025-03-07", "00:10"), key, carpeta=d)
+        self.assertFalse(gw.ya_publicada(esp, key, carpeta=d))           # Nueva York venía atrasada: la segunda pasada vuelve a correr
+        gw.generar.guardar("williams", informe("2025-03-10", "08:30"), key, carpeta=d)
+        self.assertTrue(gw.ya_publicada(esp, key, carpeta=d))
+
+
+class Mail(unittest.TestCase):
+    def informe(self):
+        f = lambda t, g, wr, lect: {"t": t, "g": g, "f": "2025-03-07", "cierre": 10, "wr": wr, "wr_ant": wr, "lectura": lect, "h": [1, 2], "l": [1, 2], "c": [1], "monto_millones": 5}
+        return {"funcion": "williams", "fecha_datos": "2025-03-07", "generado": "2025-03-07T19:15:00-03:00", "contexto": {"origen": "programada"},
+                "criterios": {"williams_r": {"periodo": 14, "sobrecompra": -20, "sobreventa": -80}},
+                "grupos": {"accion": {"nombre": "Acciones argentinas", "moneda": "ARS", "fecha": "2025-03-07", "con_datos": 3, "sobreventa": 1, "sobrecompra": 1, "neutral": 1}},
+                "filas": [f("AAA", "accion", -90.0, "sobreventa"), f("BBB", "accion", -50.0, "neutral"), f("CCC", "accion", -5.0, "sobrecompra")]}
+
+    def test_asunto_y_cuerpo(self):
+        r = self.informe()
+        self.assertEqual(correo.asunto(r), "Caídas BYMA | Williams | 2025-03-07")
+        c = correo.cuerpo(r)
+        self.assertIn("SOBREVENTA (1)", c); self.assertIn("SOBRECOMPRA (1)", c); self.assertIn("AAA", c); self.assertIn("CCC", c)
+        self.assertNotIn("BBB", c)                                           # los neutrales solo se cuentan
+
+    def test_el_adjunto_va_sin_las_series(self):
+        msg = correo.armar_mensaje(self.informe(), "x@example.com")
+        adj = json.loads(next(msg.iter_attachments()).get_content())
+        self.assertTrue(all("h" not in f and "l" not in f and "c" not in f for f in adj["filas"]))
+        self.assertEqual(len(adj["filas"]), 3)
+
+    def test_salteo(self):
+        c = correo.cuerpo({"funcion": "williams", "salteado": True, "motivo": "feriado", "generado": "2025-03-07T19:15:00-03:00"})
+        self.assertIn("SALTEADO", c)
+
+
+class Workflow(unittest.TestCase):
+    def test_workflow(self):
+        wf = leer(".github", "workflows", "williams.yml")
+        for frag in ("python generar_williams.py $EXTRA", "python tests_williams.py", "group: caidas", "CLAVE_ACCESO: ${{ secrets.CLAVE_ACCESO }}", "publicar_cambios.sh",
+                     "cron: '15 22 * * 1-5'", "cron: '30 11 * * 2-6'", '[ "$CRON" = "30 11 * * 2-6" ]', "workflow_dispatch"):
+            self.assertIn(frag, wf, frag)
+        self.assertNotIn("inputs:", wf)                                       # sin parámetros: se cambian en la página
+
+    def test_no_se_imprimen_tickers(self):
+        src = leer("generar_williams.py")
+        self.assertIn("solo cantidades", src)
+        self.assertNotRegex(src, r"print\([^)]*f\[\"t\"\]")
+
+
+class Pagina(unittest.TestCase):
+    H = leer("docs", "index.html")
+
+    def test_fragmentos(self):
+        for frag in ('<button data-fn="williams">WILLIAMS</button>', 'fn==="williams"?pintarWilliams', 'WFACT=Wx?"williams"', 'inputs:Wx?{}',
+                     'fn==="sanmarinodolar"?"sanmarinodolar":fn==="williams"?"williams"', 'fn==="sanmarinodolar"||fn==="williams"', "function pintarWilliams(", "rgba(53,179,126", "rgba(229,84,75"):
+            self.assertIn(frag, self.H, frag)
+
+    def test_el_js_calcula_igual_que_python(self):
+        node = shutil.which("node") or ("/opt/node22/bin/node" if os.path.exists("/opt/node22/bin/node") else None)
+        if not node:
+            self.skipTest("sin node")
+        js = re.search(r"(function wrCalc\(.*?\n)function wrDefectos", self.H, re.S).group(1)
+        p = bt.Papel("XYZ", "accion", velas_hasta(onda(60, fase=1.3), date(2025, 3, 7)))
+        f = gw.fila(p, "accion", CP)
+        casos = [(n, a, -20 if n % 2 else -30, -80 if n % 3 else -70) for n in (2, 5, 14, 25) for a in range(6)]
+        prog = js + "var f=" + json.dumps(f) + ",c=" + json.dumps(casos) + ";console.log(JSON.stringify(c.map(function(x){var v=wrCalc(f.h,f.l,f.c,x[0],x[1]),a=wrCalc(f.h,f.l,f.c,x[0],x[1]+1);return [v,wrLectura(v,x[2],x[3]),wrCambio(v,a,x[2],x[3])]})))"
+        out = json.loads(subprocess.run([node, "-e", prog], capture_output=True, text=True, check=True).stdout)
+        for (n, a, sc, sv), (v, lect, cam) in zip(casos, out):
+            py = gw.williams_en(f["h"], f["l"], f["c"], n, a)
+            ant = gw.williams_en(f["h"], f["l"], f["c"], n, a + 1)
+            if py is None:
+                self.assertIsNone(v)
+            else:
+                self.assertAlmostEqual(v, py, places=9)
+            self.assertEqual(lect, osciladores.lectura(py, sc, sv)); self.assertEqual(cam, gw.cambio(py, ant, sc, sv))
+
+
+if __name__ == "__main__":
+    unittest.main()

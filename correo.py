@@ -9,13 +9,13 @@ Secretos de GitHub (Settings → Secrets and variables → Actions):
     GMAIL_CLAVE_APP   una contraseña de aplicación de esa cuenta (16 letras; no es la contraseña de Gmail)
 
 Asunto fijo, para encontrarlo con una búsqueda:  Caídas BYMA | <Sistema> | AAAA-MM-DD   (la fecha es la de la rueda informada; un salteo agrega «| SALTEADO»).
-Cuerpo: texto con una fila por papel, columnas separadas por « | ». Adjunto: el informe completo en JSON (lo mismo que se cifra).
+Cuerpo: texto con una fila por papel, columnas separadas por « | ». Adjunto: el informe completo en JSON (lo mismo que se cifra; en WILLIAMS, sin las series de precios de cada papel).
 """
 import json, os, smtplib, ssl
 from email.message import EmailMessage
 
 SERVIDOR, PUERTO = "smtp.gmail.com", 465
-SISTEMAS = {"informe": "Candidatos", "sanmarino": "San Marino", "sanmarinodolar": "Saint Marino Dolar"}
+SISTEMAS = {"informe": "Candidatos", "sanmarino": "San Marino", "sanmarinodolar": "Saint Marino Dolar", "williams": "Williams"}
 BUFFER_STOP = 0.01                       # el mismo de informe.py (stop = soporte − 1% en RUPTURA y REBOTE; en BOLLINGER el stop es la banda inferior)
 
 
@@ -113,6 +113,32 @@ def _cuerpo_macd(out):
     return lineas
 
 
+def _cuerpo_williams(out):
+    """WILLIAMS: por grupo, los papeles en sobreventa y en sobrecompra con los valores de fábrica (los neutrales solo se cuentan)."""
+    cr = (out.get("criterios") or {}).get("williams_r") or {}
+    lineas = [f"Williams %R de {cr.get('periodo', '-')} ruedas. Sobrecompra arriba de {cr.get('sobrecompra', '-')}, sobreventa debajo de {cr.get('sobreventa', '-')} "
+              "(los de fábrica; en la página se pueden cambiar).", ""]
+    filas = out.get("filas") or []
+    for g, x in (out.get("grupos") or {}).items():
+        usd = x.get("moneda") == "USD"
+        monto = ("operado hoy línea D (miles US$)", lambda f: f.get("monto_miles_usd")) if usd else ("operado última rueda (M$)", lambda f: f.get("monto_millones"))
+        col = [("papel", lambda f: f["t"]), ("%R hoy", lambda f: f.get("wr")), ("%R ayer", lambda f: f.get("wr_ant")), ("cierre", lambda f: f.get("cierre")),
+               ("rueda", lambda f: f.get("f")), monto] + ([("empresa", lambda f: f.get("nombre"))] if usd else [])
+        propias = [f for f in filas if f.get("g") == g]
+        lineas.append(f"== {x.get('nombre', g)}: {x.get('con_datos', 0)} papeles, rueda del {x.get('fecha') or '-'} "
+                      f"({x.get('sobreventa', 0)} en sobreventa, {x.get('sobrecompra', 0)} en sobrecompra, {x.get('neutral', 0)} neutrales)")
+        lineas += _tabla("SOBREVENTA", col, sorted([f for f in propias if f.get("lectura") == "sobreventa"], key=lambda f: f["wr"]), None)
+        lineas += _tabla("SOBRECOMPRA", col, sorted([f for f in propias if f.get("lectura") == "sobrecompra"], key=lambda f: -f["wr"]), None)
+    return lineas
+
+
+def sin_series(out):
+    """El informe sin las series de precios de cada fila (máximos, mínimos y cierres que la página usa para recalcular): el adjunto queda liviano y legible."""
+    if out.get("funcion") != "williams" or not out.get("filas"):
+        return out
+    return {**out, "filas": [{k: v for k, v in f.items() if k not in ("h", "l", "c")} for f in out["filas"]]}
+
+
 def cuerpo(out):
     sistema = SISTEMAS.get(out.get("funcion"), out.get("funcion"))
     cab = [f"Caídas BYMA — {sistema} — rueda del {out.get('fecha_datos') or '-'}",
@@ -121,7 +147,8 @@ def cuerpo(out):
         return "\n".join(cab + ["SALTEADO: hoy no hay listas.", f"Motivo: {out.get('motivo')}", ""])
     if out.get("aviso"):
         cab += [out["aviso"], ""]
-    lineas = _cuerpo_candidatos(out) if out.get("funcion") == "informe" else _cuerpo_macd(out)
+    fn = out.get("funcion")
+    lineas = _cuerpo_candidatos(out) if fn == "informe" else _cuerpo_williams(out) if fn == "williams" else _cuerpo_macd(out)
     avisos = out.get("avisos") or []
     if avisos:
         lineas += ["AVISOS"] + [f"- {a}" for a in avisos] + [""]
@@ -136,7 +163,7 @@ def armar_mensaje(out, usuario):
     msg["To"] = usuario
     msg.set_content(cuerpo(out))
     nombre = f"{out.get('funcion') or 'informe'}-{out.get('fecha_datos') or 'sin-fecha'}.json"
-    msg.add_attachment(json.dumps(out, ensure_ascii=False, indent=1).encode("utf-8"), maintype="application", subtype="json", filename=nombre)
+    msg.add_attachment(json.dumps(sin_series(out), ensure_ascii=False, indent=1).encode("utf-8"), maintype="application", subtype="json", filename=nombre)
     return msg
 
 

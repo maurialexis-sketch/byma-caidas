@@ -107,7 +107,7 @@ def de_papel(papel, cfg=None):
 
 
 def publico(cfg=None):
-    """La configuración sin comentarios, para que el informe diga con qué valores se calculó."""
+    """La configuración sin comentarios, para que el informe diga con qué valores se calculó (sin el bloque de la pantalla WILLIAMS, que no es de las fichas)."""
     cfg = cfg or cargar()
-    return {k: v for k, v in cfg.items() if not k.startswith("_")}
+    return {k: v for k, v in cfg.items() if not k.startswith("_") and k != "pantalla_williams"}
 
