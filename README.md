@@ -388,8 +388,17 @@ drawdown −68,5%, 13 días de duración media. **Sin costos habría dado +0,4%*
   por debajo del de sobreventa = sobreventa; en el límite o entre los dos = neutral. Muestra también el %R de la rueda anterior y si cruzó un límite entre ayer y hoy.
 - **Parámetros editables en la página**: período (de fábrica **14**, de 2 a 25 ruedas), sobrecompra (de fábrica **−20**) y sobreventa (de fábrica **−80**). Se recalcula al instante, sin volver a correr,
   porque el informe trae los máximos y mínimos de las últimas 30 ruedas y los últimos 6 cierres de cada papel (`config_osciladores.json` → `pantalla_williams`). Lo que se elige queda guardado en ese dispositivo
-  y no cambia la corrida automática ni el mail, que usan los de fábrica (`config_osciladores.json` → `williams_r`, los mismos de las fichas). Filtros: grupo, zona y búsqueda por ticker o empresa.
-- **Corridas**: a demanda con «Correr ahora» (sin valores que cargar) y automática de lunes a viernes a las 22:15 UTC (19:15 en Argentina), con BYMA y Nueva York cerrados, más una segunda pasada a las 08:30
+  y no cambia la corrida automática, que usa los de fábrica (`config_osciladores.json` → `williams_r`, los mismos de las fichas). Filtros: grupo, zona y búsqueda por ticker o empresa.
+- **Corridas**: a demanda con «Correr ahora», que corre **con el período y los límites que estén cargados en la página** (entradas `periodo`, `sobrecompra`, `sobreventa` del workflow;
+  vacías = las de fábrica; no se guardan), y automática de lunes a viernes a las 22:15 UTC (19:15 en Argentina), con BYMA y Nueva York cerrados, más una segunda pasada a las 08:30
   por si a la noche Yahoo no tenía la rueda. Si ningún grupo tiene la rueda que corresponde (feriado) o Yahoo no devuelve datos, **saltea y lo avisa**. Si un grupo está al día y otro no, publica con un aviso.
-- Copia en claro por mail (asunto «Caídas BYMA | Williams | AAAA-MM-DD»): los papeles en sobreventa y sobrecompra de cada grupo, con los valores de fábrica. El adjunto va sin las series de precios.
+- Copia en claro por mail (asunto «Caídas BYMA | Williams | AAAA-MM-DD»): los papeles en sobreventa y sobrecompra de cada grupo, con los valores de la corrida. El adjunto va sin las series de precios.
+- **Con qué límites y cuántos papeles** (pedido del 19/12/2026): el 18/12 una corrida manual «con −77» salió con −80, porque «Correr ahora» no mandaba nada al workflow (el −77 solo cambiaba
+  la pantalla), y los conteos de dos corridas no se podían comparar porque entre una y otra cambió cuántos papeles tenían datos. Desde ahora:
+  - «Correr ahora» manda el período y los límites de la pantalla, el workflow los valida con las mismas reglas que la página (`generar_williams.con_limites`; si no valen, la corrida falla con el motivo)
+    y el informe guarda con cuáles se corrió (`criterios.williams_r`), los de fábrica (`criterios.williams_r_fabrica`) y `criterios.limites` = «elegidos» o «fabrica». La primera línea del mail y la página lo dicen.
+  - Cada grupo trae `pedidos`, `con_datos`, `sin_respuesta` (Yahoo no contestó) y `sin_datos` (Yahoo no lo tiene o tiene menos de 2 ruedas), con los tickers, y `con_dato_viejo` (no cotizaron en la última rueda).
+    El mail lo pone debajo del título de cada sección; la página lo muestra arriba y lista los sin datos en un desplegable.
+  - Si un grupo quedó en una rueda anterior a la que correspondía (`rueda_esperada`; pasó el 18/12 a las 22:22 con los CEDEARs en dólares, que salieron con la rueda del 17/12), el grupo trae `atrasada`
+    y el mail lo marca «ATRASADA» con un «ATENCIÓN» en esa sección; la página lo pinta en ámbar.
 

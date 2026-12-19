@@ -9,9 +9,11 @@ Tres grupos (cada fila dice de cuál es):
 
 La lista de papeles en pesos sale de los paneles de BYMA (conector.universo; si BYMA no responde, de data912); los PRECIOS, siempre de Yahoo Finance.
 El informe guarda, de cada papel, los máximos y mínimos de las últimas ruedas y los últimos cierres (config_osciladores.json → pantalla_williams), así la página recalcula
-el %R con el período y los límites que se elijan ahí, sin volver a correr. El %R que viaja calculado (y el del mail) usa los de fábrica: config_osciladores.json → williams_r.
+el %R con el período y los límites que se elijan ahí, sin volver a correr. El %R que viaja calculado (y el del mail) usa los de fábrica (config_osciladores.json → williams_r) o, en una corrida manual desde «Correr ahora»,
+los que la persona tenía cargados en la página (--periodo, --sobrecompra, --sobreventa). El informe y el mail dicen con cuáles se corrió.
 
     python generar_williams.py                      CLAVE_ACCESO en el entorno (en GitHub: un "secret")
+    python generar_williams.py --periodo=14 --sobrecompra=-20 --sobreventa=-77   corrida manual con el período y los límites elegidos en la página (vacío = el de fábrica)
     python generar_williams.py --programado         corrida automática: si ningún grupo tiene la rueda que corresponde, saltea y avisa (no falla)
     python generar_williams.py --programado --repaso  segunda pasada de la mañana: publica solo si la rueda anterior todavía no tiene informe completo
     python generar_williams.py --cache c.json       guarda/usa el histórico bajado (desarrollo local)
@@ -55,7 +57,37 @@ def config_pantalla(cfg=None):
         raise ValueError("config_osciladores.json: 'pantalla_williams' tiene que tener 'ruedas' y 'historia' enteros con ruedas − historia >= 2")
     if w["periodo"] > ruedas - historia:
         raise ValueError(f"config_osciladores.json: el período de fábrica del %R ({w['periodo']}) no entra en la pantalla (ruedas − historia = {ruedas - historia})")
-    return {"periodo": w["periodo"], "sobrecompra": w["sobrecompra"], "sobreventa": w["sobreventa"], "ruedas": ruedas, "historia": historia, "periodo_max": ruedas - historia}
+    fab = {"periodo": w["periodo"], "sobrecompra": w["sobrecompra"], "sobreventa": w["sobreventa"]}
+    return {**fab, "ruedas": ruedas, "historia": historia, "periodo_max": ruedas - historia, "fabrica": fab, "limites": "fabrica"}
+
+
+def _num(texto):
+    """Texto del formulario (o de la línea de comandos) a número; '' o None = no se eligió. Acepta coma decimal."""
+    if texto is None or str(texto).strip() == "":
+        return None
+    try:
+        x = float(str(texto).strip().replace(",", "."))
+    except ValueError:
+        raise ValueError(f"«{texto}» no es un número")
+    return int(x) if x == int(x) else x
+
+
+def con_limites(cp, periodo=None, sobrecompra=None, sobreventa=None):
+    """El 'cp' con el período y los límites que se eligieron al correr (los vacíos quedan los de fábrica). Mismas reglas que la página (wrLeer); ValueError si no valen."""
+    p, sc, sv = _num(periodo), _num(sobrecompra), _num(sobreventa)
+    if p is None and sc is None and sv is None:
+        return cp
+    p = cp["periodo"] if p is None else p
+    sc = cp["sobrecompra"] if sc is None else sc
+    sv = cp["sobreventa"] if sv is None else sv
+    if not (isinstance(p, int) and 2 <= p <= cp["periodo_max"]):
+        raise ValueError(f"Período: un número entero de 2 a {cp['periodo_max']} ruedas (llegó {periodo}).")
+    if not (-100 <= sc <= 0 and -100 <= sv <= 0):
+        raise ValueError(f"Sobrecompra y sobreventa: números de 0 a −100 (llegaron {sobrecompra} y {sobreventa}).")
+    if not sv < sc:
+        raise ValueError(f"La sobreventa ({sv}) tiene que ser más baja que la sobrecompra ({sc}).")
+    elegidos = {"periodo": p, "sobrecompra": sc, "sobreventa": sv}
+    return {**cp, **elegidos, "limites": "fabrica" if elegidos == cp["fabrica"] else "elegidos"}
 
 
 def sig(x, d=DECIMALES):
@@ -107,15 +139,30 @@ def fila(papel, grupo, cp, extra=None):
     return out
 
 
-def resumen_grupo(filas, grupo):
-    """Cuántos hay en cada zona (con los valores de fábrica) y la rueda de referencia del grupo (la de la mayoría de los papeles)."""
+def resumen_grupo(filas, grupo, pedidos=None, sin_respuesta=(), sin_datos=(), esperada=None):
+    """Cuántos hay en cada zona (con el período y los límites de la corrida) y la rueda de referencia del grupo (la de la mayoría de los papeles).
+    Con 'pedidos' (cuántos papeles del grupo se pidieron a Yahoo), 'sin_respuesta' y 'sin_datos' (tickers del grupo), el resumen dice cuántos quedaron afuera y cuáles,
+    para que dos corridas se puedan comparar. Con 'esperada' (la rueda que correspondía), marca 'atrasada' si el grupo quedó en una rueda anterior."""
     propias = [f for f in filas if f["g"] == grupo]
     fechas = {}
     for f in propias:
         fechas[f["f"]] = fechas.get(f["f"], 0) + 1
     ref = max(fechas, key=lambda d: (fechas[d], d)) if fechas else None
     cuenta = {z: sum(1 for f in propias if f["lectura"] == z) for z in ("sobreventa", "neutral", "sobrecompra")}
-    return {**GRUPOS[grupo], "fecha": ref, "con_datos": len(propias), "sin_datos_en_la_fecha": sum(1 for f in propias if f["f"] != ref), **cuenta}
+    out = {**GRUPOS[grupo], "fecha": ref, "con_datos": len(propias), "sin_datos_en_la_fecha": sum(1 for f in propias if f["f"] != ref),
+           "con_dato_viejo": sorted(f["t"] for f in propias if f["f"] != ref), **cuenta}
+    if pedidos is not None:
+        out.update({"pedidos": pedidos, "sin_respuesta": sorted(sin_respuesta), "sin_datos": sorted(sin_datos)})
+    if esperada is not None:
+        out["rueda_esperada"] = str(esperada)
+        out["atrasada"] = bool(ref) and date.fromisoformat(ref) < esperada
+    return out
+
+
+def resumenes(filas, pedidos, fallidos, sin_datos, esp):
+    """Los tres resúmenes con sus conteos: 'pedidos' y 'fallidos' son listas de (grupo, ticker); 'sin_datos' también."""
+    return {g: resumen_grupo(filas, g, sum(1 for x, _ in pedidos if x == g), [t for x, t in fallidos if x == g], [t for x, t in sin_datos if x == g], esp.get(g))
+            for g in GRUPOS}
 
 
 def bajar(pedidos, cache=None):
@@ -147,15 +194,19 @@ def bajar(pedidos, cache=None):
     return barras, fallidos
 
 
-def armar(filas, cp, rel, origen, universo, avisos, datos):
+def criterios(cp):
+    """Con qué período y límites se corrió, y los de fábrica (la página vuelve a estos con su botón)."""
+    return {"williams_r": {k: cp[k] for k in ("periodo", "sobrecompra", "sobreventa")}, "williams_r_fabrica": dict(cp["fabrica"]), "limites": cp["limites"]}
+
+
+def armar(filas, cp, rel, origen, universo, avisos, datos, grupos=None):
     """Diccionario del informe."""
-    grupos = {g: resumen_grupo(filas, g) for g in GRUPOS}
+    grupos = grupos or {g: resumen_grupo(filas, g) for g in GRUPOS}
     fechas = [g["fecha"] for g in grupos.values() if g["fecha"]]
     filas = sorted(filas, key=lambda f: (f["wr"] is None, f["wr"] if f["wr"] is not None else 0, f["g"], f["t"]))
     return {"funcion": FUNCION, "generado": rel.ahora().isoformat(timespec="seconds"), "fecha_datos": max(fechas) if fechas else None, "aviso": AVISO, "nota": NOTA,
             "grupos": grupos, "universo": universo, "filas": filas, "avisos": avisos, "datos": datos,
-            "criterios": {"williams_r": {"periodo": cp["periodo"], "sobrecompra": cp["sobrecompra"], "sobreventa": cp["sobreventa"]},
-                          "ruedas": cp["ruedas"], "historia": cp["historia"], "periodo_max": cp["periodo_max"]},
+            "criterios": {**criterios(cp), "ruedas": cp["ruedas"], "historia": cp["historia"], "periodo_max": cp["periodo_max"]},
             "contexto": {"hora_mercado": rel.ahora().isoformat(timespec="seconds"), "fuente_hora": rel.fuente, "origen": origen, "advertencias": []}}
 
 
@@ -163,7 +214,7 @@ def armar_salteado(motivo, rel, cp, datos=None):
     """Registro (cifrado como cualquier informe) que avisa en la página que ese día no se generó informe, y por qué."""
     ahora = rel.ahora().isoformat(timespec="seconds")
     return {"funcion": FUNCION, "salteado": True, "motivo": motivo, "generado": ahora, "fecha_datos": None, "datos": datos or {},
-            "criterios": {"williams_r": {"periodo": cp["periodo"], "sobrecompra": cp["sobrecompra"], "sobreventa": cp["sobreventa"]}},
+            "criterios": criterios(cp),
             "contexto": {"hora_mercado": ahora, "fuente_hora": rel.fuente, "origen": "programada", "advertencias": []}}
 
 
@@ -215,6 +266,9 @@ def main():
     ap.add_argument("--solo-claro", metavar="ARCHIVO", help="escribe el resultado sin cifrar y no publica (desarrollo local)")
     ap.add_argument("--programado", action="store_true", help="corrida automática: si ningún grupo tiene la rueda que corresponde, la saltea y lo avisa (no falla)")
     ap.add_argument("--repaso", action="store_true", help="con --programado: segunda pasada de la mañana; publica solo si la rueda anterior todavía no tiene informe completo")
+    ap.add_argument("--periodo", help="corrida manual: período del %%R elegido en la página (vacío = el de fábrica)")
+    ap.add_argument("--sobrecompra", help="corrida manual: límite de sobrecompra elegido en la página (vacío = el de fábrica)")
+    ap.add_argument("--sobreventa", help="corrida manual: límite de sobreventa elegido en la página (vacío = el de fábrica)")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     contrasena = os.environ.get("CLAVE_ACCESO", "")           # (la contraseña de cifrado: no reasignar este nombre en ningún bucle)
@@ -222,6 +276,13 @@ def main():
         sys.exit(f"Falta CLAVE_ACCESO (mínimo {generar.MIN_CLAVE} caracteres). Sin clave no se publica nada.")
     cp = config_pantalla()
     origen = "programada" if a.programado else "manual"
+    if not a.programado:                                                    # la corrida automática usa siempre los de fábrica
+        try:
+            cp = con_limites(cp, a.periodo, a.sobrecompra, a.sobreventa)
+        except ValueError as ex:
+            sys.exit(f"Valores de Williams no válidos: {ex}")
+    gb.log(f"%R de {cp['periodo']} ruedas, sobrecompra arriba de {cp['sobrecompra']}, sobreventa debajo de {cp['sobreventa']} "
+           f"({'elegidos al correr' if cp['limites'] == 'elegidos' else 'de fábrica'}).")
     repaso = a.programado and a.repaso
 
     rel = reloj.Reloj()
@@ -254,7 +315,7 @@ def main():
     liq = ny.liquidez_cedears(items_ny)
     nombre = {e["yahoo"]: e["nombre"] for e in items_ny}
     lineas = {e["yahoo"]: e["simbolos"] for e in items_ny}
-    filas, sin_datos = [], []
+    filas, sin_datos = [], []                                               # sin_datos: (grupo, ticker) con menos de 2 ruedas
     for (g, t), b in barras.items():
         p = bt.Papel(t, "cedear" if g != "accion" else "accion", b, corte[g])
         if g == "cedear_ny":
@@ -266,11 +327,12 @@ def main():
         if f:
             filas.append(f)
         else:
-            sin_datos.append(t)
+            sin_datos.append((g, t))
     if not liq:
         avisos.append("No se pudo consultar lo operado hoy en las líneas en dólares de BYMA: los CEDEARs en dólares salen sin monto.")
-    grupos = {g: resumen_grupo(filas, g) for g in GRUPOS}
-    universo = {"pedidos": len(pedidos), "con_datos": len(filas), "sin_respuesta": [t for _, t in fallidos], "sin_datos_en_yahoo": sorted(sin_datos + [t for (g, t) in pedidos if (g, t) not in barras and (g, t) not in fallidos])}
+    sin_datos += [(g, t) for (g, t) in pedidos if (g, t) not in barras and (g, t) not in fallidos]     # Yahoo no tiene el papel
+    grupos = resumenes(filas, pedidos, fallidos, sin_datos, esp)
+    universo = {"pedidos": len(pedidos), "con_datos": len(filas), "sin_respuesta": [t for _, t in fallidos], "sin_datos_en_yahoo": sorted(t for _, t in sin_datos)}
     for g, x in grupos.items():
         if x["fecha"] and esp.get(g) and date.fromisoformat(x["fecha"]) < esp[g]:
             avisos.append(f"{x['nombre']}: los datos llegan hasta la rueda del {date.fromisoformat(x['fecha']):%d/%m/%Y}; Yahoo todavía no tenía la del {esp[g]:%d/%m/%Y}.")
@@ -295,7 +357,7 @@ def main():
         if repaso:
             avisos.append("Segunda pasada de la mañana: la corrida de la noche no encontró en Yahoo la rueda del día (o no llegó a correr).")
 
-    out = armar(filas, cp, rel, origen, universo, avisos, datos)
+    out = armar(filas, cp, rel, origen, universo, avisos, datos, grupos)
     if a.solo_claro:
         with open(a.solo_claro, "w", encoding="utf-8") as f:
             json.dump(out, f, ensure_ascii=False, indent=1)
@@ -304,7 +366,7 @@ def main():
         archivo = generar.guardar(FUNCION, out, generar.derivar(contrasena, generar.cargar_meta()))
         gb.log(f"Guardado cifrado: docs/data/{archivo}")
         correo.enviar(out, gb.log)                                         # copia en claro SOLO por mail, sin las series (ver correo.py)
-    print("WILLIAMS: " + "; ".join(f"{x['nombre']} {x['con_datos']} papeles al {x['fecha'] or '-'}" for x in out["grupos"].values()))   # solo cantidades: nada de tickers en el log
+    print("WILLIAMS: " + "; ".join(f"{x['nombre']} {x['con_datos']} de {x.get('pedidos', '-')} papeles al {x['fecha'] or '-'}" for x in out["grupos"].values()))   # solo cantidades: nada de tickers en el log
 
 
 if __name__ == "__main__":

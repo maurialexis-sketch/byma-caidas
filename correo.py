@@ -113,11 +113,46 @@ def _cuerpo_macd(out):
     return lineas
 
 
+def _fecha_dm(iso):
+    return f"{iso[8:10]}/{iso[5:7]}/{iso[:4]}" if iso and len(iso) >= 10 else (iso or "-")
+
+
+def _limites_williams(out):
+    """La primera línea del mail: con qué período y límites se corrió, y si son los de fábrica o los elegidos al correr."""
+    c = out.get("criterios") or {}
+    cr, fab = c.get("williams_r") or {}, c.get("williams_r_fabrica")
+    txt = f"Williams %R de {cr.get('periodo', '-')} ruedas. Sobrecompra arriba de {cr.get('sobrecompra', '-')}, sobreventa debajo de {cr.get('sobreventa', '-')}"
+    if c.get("limites") == "elegidos" and fab:
+        return txt + (f" (LOS QUE ELEGISTE AL CORRER; los de fábrica son {fab.get('periodo')} ruedas, {fab.get('sobrecompra')} y {fab.get('sobreventa')})."
+                      " Las listas y los conteos de abajo usan estos valores.")
+    return txt + " (los de fábrica; en la página se pueden cambiar, y «Correr ahora» corre con los que estén cargados ahí)."
+
+
+def _conteo_williams(x):
+    """Las líneas de conteo de un grupo: cuántos se pidieron, cuántos quedaron sin datos (y cuáles), cuántos con un dato viejo, y si la rueda del grupo está atrasada."""
+    lineas = []
+    if x.get("atrasada"):
+        lineas.append(f"ATENCIÓN: esta sección usa la rueda del {_fecha_dm(x.get('fecha'))}, no la del {_fecha_dm(x.get('rueda_esperada'))} que correspondía "
+                      "(Yahoo todavía no la tenía). No la compares con las secciones que están en otra rueda.")
+    if "pedidos" in x:
+        sr, sd = x.get("sin_respuesta") or [], x.get("sin_datos") or []
+        lineas.append(f"Analizados: {x.get('con_datos', 0)} de {x['pedidos']} pedidos. Sin datos: {len(sr) + len(sd)} "
+                      f"({len(sr)} sin respuesta de Yahoo, {len(sd)} que Yahoo no tiene o con menos de 2 ruedas).")
+        if sr:
+            lineas.append("Sin respuesta de Yahoo: " + ", ".join(sr))
+        if sd:
+            lineas.append("Yahoo no los tiene o tienen menos de 2 ruedas: " + ", ".join(sd))
+    viejos = x.get("con_dato_viejo")
+    if viejos:
+        lineas.append(f"Con dato de una rueda anterior (no cotizaron en la del {_fecha_dm(x.get('fecha'))}): {len(viejos)}: " + ", ".join(viejos))
+    elif x.get("sin_datos_en_la_fecha"):
+        lineas.append(f"Con dato de una rueda anterior: {x['sin_datos_en_la_fecha']}")
+    return lineas
+
+
 def _cuerpo_williams(out):
-    """WILLIAMS: por grupo, los papeles en sobreventa y en sobrecompra con los valores de fábrica (los neutrales solo se cuentan)."""
-    cr = (out.get("criterios") or {}).get("williams_r") or {}
-    lineas = [f"Williams %R de {cr.get('periodo', '-')} ruedas. Sobrecompra arriba de {cr.get('sobrecompra', '-')}, sobreventa debajo de {cr.get('sobreventa', '-')} "
-              "(los de fábrica; en la página se pueden cambiar).", ""]
+    """WILLIAMS: por grupo, cuántos papeles entraron y cuáles quedaron afuera, y los papeles en sobreventa y en sobrecompra con los valores de la corrida (los neutrales solo se cuentan)."""
+    lineas = [_limites_williams(out), ""]
     filas = out.get("filas") or []
     for g, x in (out.get("grupos") or {}).items():
         usd = x.get("moneda") == "USD"
@@ -125,8 +160,9 @@ def _cuerpo_williams(out):
         col = [("papel", lambda f: f["t"]), ("%R hoy", lambda f: f.get("wr")), ("%R ayer", lambda f: f.get("wr_ant")), ("cierre", lambda f: f.get("cierre")),
                ("rueda", lambda f: f.get("f")), monto] + ([("empresa", lambda f: f.get("nombre"))] if usd else [])
         propias = [f for f in filas if f.get("g") == g]
-        lineas.append(f"== {x.get('nombre', g)}: {x.get('con_datos', 0)} papeles, rueda del {x.get('fecha') or '-'} "
+        lineas.append(f"== {x.get('nombre', g)}: {x.get('con_datos', 0)} papeles, rueda del {x.get('fecha') or '-'}{' (ATRASADA)' if x.get('atrasada') else ''} "
                       f"({x.get('sobreventa', 0)} en sobreventa, {x.get('sobrecompra', 0)} en sobrecompra, {x.get('neutral', 0)} neutrales)")
+        lineas += _conteo_williams(x) + [""]
         lineas += _tabla("SOBREVENTA", col, sorted([f for f in propias if f.get("lectura") == "sobreventa"], key=lambda f: f["wr"]), None)
         lineas += _tabla("SOBRECOMPRA", col, sorted([f for f in propias if f.get("lectura") == "sobrecompra"], key=lambda f: -f["wr"]), None)
     return lineas

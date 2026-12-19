@@ -152,6 +152,52 @@ class Corrida(unittest.TestCase):
         self.assertNotIn("KO", {f["t"] for f in r["filas"]}); self.assertIn("KO", r["universo"]["sin_respuesta"])
         self.assertTrue(any("no respondió" in a for a in r["avisos"]))
 
+    def test_corrida_manual_con_los_limites_elegidos(self):
+        ahora = datetime(2025, 3, 7, 20, 0, tzinfo=AR)
+        r = self.correr(ahora, ["--periodo=10", "--sobrecompra=", "--sobreventa=-77"], date(2025, 3, 7), date(2025, 3, 7))
+        self.assertEqual(r["criterios"]["williams_r"], {"periodo": 10, "sobrecompra": -20, "sobreventa": -77})
+        self.assertEqual(r["criterios"]["williams_r_fabrica"], {"periodo": 14, "sobrecompra": -20, "sobreventa": -80})
+        self.assertEqual(r["criterios"]["limites"], "elegidos")
+        for f in r["filas"]:
+            self.assertEqual(f["lectura"], osciladores.lectura(f["wr"], -20, -77))
+            self.assertAlmostEqual(f["wr"], gw.williams_en(f["h"], f["l"], f["c"], 10), delta=0.05)   # las series del informe van redondeadas
+
+    def test_corrida_manual_sin_valores_es_de_fabrica(self):
+        ahora = datetime(2025, 3, 7, 20, 0, tzinfo=AR)
+        r = self.correr(ahora, ["--periodo=", "--sobrecompra=", "--sobreventa="], date(2025, 3, 7), date(2025, 3, 7))
+        self.assertEqual(r["criterios"]["williams_r"], {"periodo": 14, "sobrecompra": -20, "sobreventa": -80})
+        self.assertEqual(r["criterios"]["limites"], "fabrica")
+
+    def test_la_programada_ignora_los_limites(self):
+        ahora = datetime(2025, 3, 7, 20, 0, tzinfo=AR)
+        r = self.correr(ahora, ["--programado", "--sobreventa=-77"], date(2025, 3, 7), date(2025, 3, 7))
+        self.assertEqual(r["criterios"]["williams_r"]["sobreventa"], -80); self.assertEqual(r["criterios"]["limites"], "fabrica")
+
+    def test_limites_no_validos_no_corre(self):
+        ahora = datetime(2025, 3, 7, 20, 0, tzinfo=AR)
+        for args in (["--sobreventa=-10"], ["--periodo=1"], ["--periodo=26"], ["--sobrecompra=5"], ["--sobreventa=abc"]):
+            with self.assertRaises(SystemExit, msg=args):
+                self.correr(ahora, args, date(2025, 3, 7), date(2025, 3, 7))
+
+    def test_conteo_por_grupo(self):
+        ahora = datetime(2025, 3, 7, 20, 0, tzinfo=AR)
+        r = self.correr(ahora, [], date(2025, 3, 7), date(2025, 3, 7), yahoo_falla=("KO",))
+        g = r["grupos"]
+        self.assertEqual((g["cedear"]["pedidos"], g["cedear"]["con_datos"], g["cedear"]["sin_respuesta"], g["cedear"]["sin_datos"]), (2, 1, ["KO"], []))
+        self.assertEqual((g["accion"]["pedidos"], g["accion"]["con_datos"], g["accion"]["sin_respuesta"]), (2, 2, []))
+        self.assertEqual(g["cedear_ny"]["pedidos"], 2)
+        for x in g.values():
+            self.assertEqual(x["con_datos"] + len(x["sin_respuesta"]) + len(x["sin_datos"]), x["pedidos"])
+            self.assertFalse(x["atrasada"]); self.assertEqual(x["rueda_esperada"], "2025-03-07")
+
+    def test_grupo_atrasado_se_marca(self):
+        ahora = datetime(2025, 3, 10, 22, 0, tzinfo=AR)
+        r = self.correr(ahora, ["--programado"], date(2025, 3, 10), date(2025, 3, 7))    # Nueva York sin la rueda del lunes
+        self.assertTrue(r["grupos"]["cedear_ny"]["atrasada"]); self.assertEqual(r["grupos"]["cedear_ny"]["rueda_esperada"], "2025-03-10")
+        self.assertFalse(r["grupos"]["accion"]["atrasada"])
+        c = correo.cuerpo(r)
+        self.assertIn("ATENCIÓN: esta sección usa la rueda del 07/03/2025, no la del 10/03/2025", c); self.assertIn("(ATRASADA)", c)
+
     def test_sin_clave_no_publica(self):
         with mock.patch.object(sys, "argv", ["generar_williams.py"]), mock.patch.dict(os.environ, {"CLAVE_ACCESO": ""}):
             with self.assertRaises(SystemExit):
@@ -170,6 +216,18 @@ class SegundaPasada(unittest.TestCase):
         self.assertFalse(gw.ya_publicada(esp, key, carpeta=d))           # Nueva York venía atrasada: la segunda pasada vuelve a correr
         gw.generar.guardar("williams", informe("2025-03-10", "08:30"), key, carpeta=d)
         self.assertTrue(gw.ya_publicada(esp, key, carpeta=d))
+
+
+class Limites(unittest.TestCase):
+    def test_con_limites(self):
+        self.assertIs(gw.con_limites(CP), CP)                                # nada elegido: los de fábrica tal cual
+        x = gw.con_limites(CP, "14", "-20", "-77")
+        self.assertEqual((x["periodo"], x["sobrecompra"], x["sobreventa"], x["limites"]), (14, -20, -77, "elegidos"))
+        self.assertEqual(gw.con_limites(CP, "", "", "-77,5")["sobreventa"], -77.5)
+        self.assertEqual(gw.con_limites(CP, "14", "-20", "-80")["limites"], "fabrica")  # elegir los mismos de fábrica = de fábrica
+        for malo in (("1", "", ""), ("14.5", "", ""), ("", "-90", "-80"), ("", "", "-101"), ("", "1", "")):
+            with self.assertRaises(ValueError, msg=malo):
+                gw.con_limites(CP, *malo)
 
 
 class Mail(unittest.TestCase):
@@ -193,6 +251,17 @@ class Mail(unittest.TestCase):
         self.assertTrue(all("h" not in f and "l" not in f and "c" not in f for f in adj["filas"]))
         self.assertEqual(len(adj["filas"]), 3)
 
+    def test_dice_con_que_limites_y_cuantos_quedaron_afuera(self):
+        r = self.informe()
+        self.assertIn("(los de fábrica;", correo.cuerpo(r))
+        r["criterios"] = {"williams_r": {"periodo": 14, "sobrecompra": -20, "sobreventa": -77}, "williams_r_fabrica": {"periodo": 14, "sobrecompra": -20, "sobreventa": -80}, "limites": "elegidos"}
+        r["grupos"]["accion"].update({"pedidos": 5, "sin_respuesta": ["DDD"], "sin_datos": ["EEE"], "con_dato_viejo": ["BBB"], "rueda_esperada": "2025-03-07", "atrasada": False})
+        c = correo.cuerpo(r)
+        self.assertIn("sobreventa debajo de -77 (LOS QUE ELEGISTE AL CORRER; los de fábrica son 14 ruedas, -20 y -80)", c)
+        self.assertIn("Analizados: 3 de 5 pedidos. Sin datos: 2 (1 sin respuesta de Yahoo, 1 que Yahoo no tiene o con menos de 2 ruedas).", c)
+        self.assertIn("Sin respuesta de Yahoo: DDD", c); self.assertIn("menos de 2 ruedas: EEE", c); self.assertIn("no cotizaron en la del 07/03/2025): 1: BBB", c)
+        self.assertNotIn("ATENCIÓN", c)
+
     def test_salteo(self):
         c = correo.cuerpo({"funcion": "williams", "salteado": True, "motivo": "feriado", "generado": "2025-03-07T19:15:00-03:00"})
         self.assertIn("SALTEADO", c)
@@ -202,9 +271,11 @@ class Workflow(unittest.TestCase):
     def test_workflow(self):
         wf = leer(".github", "workflows", "williams.yml")
         for frag in ("python generar_williams.py $EXTRA", "python tests_williams.py", "group: caidas", "CLAVE_ACCESO: ${{ secrets.CLAVE_ACCESO }}", "publicar_cambios.sh",
-                     "cron: '15 22 * * 1-5'", "cron: '30 11 * * 2-6'", '[ "$CRON" = "30 11 * * 2-6" ]', "workflow_dispatch"):
+                     "cron: '15 22 * * 1-5'", "cron: '30 11 * * 2-6'", '[ "$CRON" = "30 11 * * 2-6" ]', "workflow_dispatch",
+                     "W_SOBREVENTA: ${{ inputs.sobreventa }}", '"--periodo=$W_PERIODO" "--sobrecompra=$W_SOBRECOMPRA" "--sobreventa=$W_SOBREVENTA"'):
             self.assertIn(frag, wf, frag)
-        self.assertNotIn("inputs:", wf)                                       # sin parámetros: se cambian en la página
+        self.assertNotIn("${{ inputs.", wf.split("run: |")[-1])          # lo que escribe la persona entra por variables de entorno, nunca pegado en el comando
+        self.assertLessEqual(wf.count("description:"), 10)                   # tope de GitHub de entradas
 
     def test_no_se_imprimen_tickers(self):
         src = leer("generar_williams.py")
@@ -216,7 +287,7 @@ class Pagina(unittest.TestCase):
     H = leer("docs", "index.html")
 
     def test_fragmentos(self):
-        for frag in ('<button data-fn="williams">WILLIAMS</button>', 'fn==="williams"?pintarWilliams', 'WFACT=Wx?"williams"', 'inputs:Wx?{}',
+        for frag in ('<button data-fn="williams">WILLIAMS</button>', 'fn==="williams"?pintarWilliams', 'WFACT=Wx?"williams"', 'inputs:Wx?inputsW(v)', 'f=Wx?wrParaCorrer()', 'c.williams_r_fabrica||c.williams_r',
                      'fn==="sanmarinodolar"?"sanmarinodolar":fn==="williams"?"williams"', 'fn==="sanmarinodolar"||fn==="williams"', "function pintarWilliams(", "rgba(53,179,126", "rgba(229,84,75"):
             self.assertIn(frag, self.H, frag)
 
@@ -238,6 +309,17 @@ class Pagina(unittest.TestCase):
             else:
                 self.assertAlmostEqual(v, py, places=9)
             self.assertEqual(lect, osciladores.lectura(py, sc, sv)); self.assertEqual(cam, gw.cambio(py, ant, sc, sv))
+
+
+class PaginaCorrer(unittest.TestCase):
+    def test_inputs_del_formulario(self):
+        node = shutil.which("node") or ("/opt/node22/bin/node" if os.path.exists("/opt/node22/bin/node") else None)
+        if not node:
+            self.skipTest("sin node")
+        H = leer("docs", "index.html")
+        js = re.search(r"(function inputsW\(.*?\n)", H, re.S).group(1)
+        out = subprocess.run([node, "-e", js + "console.log(JSON.stringify([inputsW({periodo:14,sobrecompra:-20,sobreventa:-77}),inputsW({})]))"], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(json.loads(out), [{"periodo": "14", "sobrecompra": "-20", "sobreventa": "-77"}, {}])
 
 
 if __name__ == "__main__":
