@@ -70,7 +70,7 @@ class Fila(unittest.TestCase):
             for atras in range(CP["historia"] + 1):
                 completo = gw.williams_en(p.h, p.l, p.c, n, atras)
                 corto = gw.williams_en(f["h"], f["l"], f["c"], n, atras)
-                self.assertAlmostEqual(completo, corto, delta=0.02, msg=(n, atras))
+                self.assertAlmostEqual(completo, corto, delta=0.02 if n >= 9 else 0.05, msg=(n, atras))   # con 2 ruedas el rango es chico y el redondeo pesa más
 
     def test_papel_corto(self):
         p = bt.Papel("XYZ", "accion", velas_hasta(onda(8), date(2025, 3, 7)))
@@ -130,6 +130,10 @@ class Corrida(unittest.TestCase):
             self.assertEqual(f["lectura"], osciladores.lectura(f["wr"], -20, -80))
         wrs = [f["wr"] for f in r["filas"]]
         self.assertEqual(wrs, sorted(wrs))                                # de más vendido a más comprado
+        self.assertEqual(r["criterios"]["doble_pico"], DP); self.assertEqual(r["criterios"]["doble_pico_fabrica"], DP)
+        for g in ("accion", "cedear", "cedear_ny"):                          # las fechas de las ruedas viajan una vez por grupo
+            self.assertEqual(len(r["grupos"][g]["fechas"]), 16); self.assertEqual(r["grupos"][g]["fechas"][-1], "2025-03-07"); self.assertIn("doble_pico", r["grupos"][g])
+        self.assertTrue(all("fs" not in f for f in r["filas"]))
 
     def test_programado_sin_la_rueda_saltea(self):
         ahora = datetime(2025, 3, 10, 22, 0, tzinfo=AR)                   # lunes con todo cerrado; los datos llegan al viernes 7
@@ -161,6 +165,14 @@ class Corrida(unittest.TestCase):
         for f in r["filas"]:
             self.assertEqual(f["lectura"], osciladores.lectura(f["wr"], -20, -77))
             self.assertAlmostEqual(f["wr"], gw.williams_en(f["h"], f["l"], f["c"], 10), delta=0.05)   # las series del informe van redondeadas
+
+    def test_corrida_manual_con_el_doble_pico_elegido(self):
+        ahora = datetime(2025, 3, 7, 20, 0, tzinfo=AR)
+        r = self.correr(ahora, ["--periodo=", "--sobrecompra=", "--sobreventa=", "--doble-pico=3,6,-72,4,1,2"], date(2025, 3, 7), date(2025, 3, 7))
+        self.assertEqual(r["criterios"]["doble_pico"], {"separacion_min": 3, "separacion_max": 6, "techo_rebote": -72, "rebote_minimo": 4, "tolerancia": 1, "vigencia": 2})
+        self.assertEqual(r["criterios"]["doble_pico_fabrica"], DP); self.assertEqual(r["criterios"]["limites"], "elegidos")
+        with self.assertRaises(SystemExit):
+            self.correr(ahora, ["--doble-pico=1,5,-70,5,2,3"], date(2025, 3, 7), date(2025, 3, 7))
 
     def test_corrida_manual_sin_valores_es_de_fabrica(self):
         ahora = datetime(2025, 3, 7, 20, 0, tzinfo=AR)
@@ -262,6 +274,19 @@ class Mail(unittest.TestCase):
         self.assertIn("Sin respuesta de Yahoo: DDD", c); self.assertIn("menos de 2 ruedas: EEE", c); self.assertIn("no cotizaron en la del 07/03/2025): 1: BBB", c)
         self.assertNotIn("ATENCIÓN", c)
 
+    def test_doble_pico_en_el_mail(self):
+        r = self.informe()
+        r["criterios"].update({"doble_pico": dict(DP), "doble_pico_fabrica": dict(DP)})
+        r["filas"][1]["doble_pico"] = {"min1": [4, -96.0, "2025-03-03"], "rebote": [3, -75.0, "2025-03-04"], "min2": [1, -90.0, "2025-03-06"], "cruce": [0, -78.0, "2025-03-07"]}
+        r["filas"][1]["fs"] = ["2025-03-07"]
+        c = correo.cuerpo(r)
+        self.assertIn("DOBLE PICO WILLIAMS (aviso, no señal de compra) (1)", c)
+        self.assertIn("BBB | -96 el 03/03 | -75 el 04/03 | -90 el 06/03 | -78 el 07/03 | -50", c)
+        self.assertIn("Doble pico Williams: dos mínimos debajo de -80 separados por 2 a 5 ruedas", c)
+        adj = json.loads(next(correo.armar_mensaje(r, "x@example.com").iter_attachments()).get_content())
+        self.assertTrue(all("fs" not in f for f in adj["filas"]))
+        self.assertNotIn("DOBLE PICO", correo.cuerpo(self.informe()))     # informes anteriores: sin la sección
+
     def test_salteo(self):
         c = correo.cuerpo({"funcion": "williams", "salteado": True, "motivo": "feriado", "generado": "2025-03-07T19:15:00-03:00"})
         self.assertIn("SALTEADO", c)
@@ -272,7 +297,8 @@ class Workflow(unittest.TestCase):
         wf = leer(".github", "workflows", "williams.yml")
         for frag in ("python generar_williams.py $EXTRA", "python tests_williams.py", "group: caidas", "CLAVE_ACCESO: ${{ secrets.CLAVE_ACCESO }}", "publicar_cambios.sh",
                      "cron: '15 22 * * 1-5'", "cron: '30 11 * * 2-6'", '[ "$CRON" = "30 11 * * 2-6" ]', "workflow_dispatch",
-                     "W_SOBREVENTA: ${{ inputs.sobreventa }}", '"--periodo=$W_PERIODO" "--sobrecompra=$W_SOBRECOMPRA" "--sobreventa=$W_SOBREVENTA"'):
+                     "W_SOBREVENTA: ${{ inputs.sobreventa }}", "W_DOBLE_PICO: ${{ inputs.doble_pico }}",
+                     '"--periodo=$W_PERIODO" "--sobrecompra=$W_SOBRECOMPRA" "--sobreventa=$W_SOBREVENTA" "--doble-pico=$W_DOBLE_PICO"'):
             self.assertIn(frag, wf, frag)
         self.assertNotIn("${{ inputs.", wf.split("run: |")[-1])          # lo que escribe la persona entra por variables de entorno, nunca pegado en el comando
         self.assertLessEqual(wf.count("description:"), 10)                   # tope de GitHub de entradas
@@ -285,6 +311,10 @@ class Workflow(unittest.TestCase):
 
 class Pagina(unittest.TestCase):
     H = leer("docs", "index.html")
+
+    def test_segundo_listado(self):
+        for frag in ("◆ Doble pico Williams", "function wrDoblePico(", "function wrTablaDp(", 'WR_CLAVE_DP="williams_doble_pico"', "Este informe es anterior al listado «Doble pico Williams»"):
+            self.assertIn(frag, self.H, frag)
 
     def test_fragmentos(self):
         for frag in ('<button data-fn="williams">WILLIAMS</button>', 'fn==="williams"?pintarWilliams', 'WFACT=Wx?"williams"', 'inputs:Wx?inputsW(v)', 'f=Wx?wrParaCorrer()', 'c.williams_r_fabrica||c.williams_r',
@@ -311,6 +341,123 @@ class Pagina(unittest.TestCase):
             self.assertEqual(lect, osciladores.lectura(py, sc, sv)); self.assertEqual(cam, gw.cambio(py, ant, sc, sv))
 
 
+DP = CP["doble_pico"]
+
+
+class DoblePico(unittest.TestCase):
+    """Segundo listado «Doble pico Williams»: dos mínimos debajo de la sobreventa, rebote corto, 2º mínimo igual o más alto, cruce hacia arriba."""
+    BASE = [-50, -60, -85, -96, -75, -88, -90, -78]               # 1º −96, rebote −75, 2º −90, cruce −78 en la última rueda
+
+    def test_los_de_fabrica(self):
+        self.assertEqual(DP, {"separacion_min": 2, "separacion_max": 5, "techo_rebote": -70, "rebote_minimo": 5, "tolerancia": 2, "vigencia": 3})
+        self.assertEqual(CP["historia"] + 1, 16)
+
+    def test_figura(self):
+        r = gw.doble_pico(self.BASE, -80, DP)
+        self.assertEqual(r, {"min1": [4, -96], "rebote": [3, -75], "min2": [1, -90], "cruce": [0, -78]})
+
+    def test_segundo_minimo_mas_bajo(self):
+        s = list(self.BASE); s[6] = -97.5                             # 1,5 puntos debajo del primero: entra por la tolerancia de 2
+        self.assertIsNotNone(gw.doble_pico(s, -80, DP))
+        s[6] = -99                                                     # 3 puntos debajo: no
+        self.assertIsNone(gw.doble_pico(s, -80, DP))
+
+    def test_rebote(self):
+        s = list(self.BASE); s[4] = -65                                # pasa el techo de −70
+        self.assertIsNone(gw.doble_pico(s, -80, DP))
+        s = [-50, -60, -85, -96, -89, -88, -90, -78]                   # el «rebote» sube 1 punto: no es rebote
+        self.assertIsNone(gw.doble_pico(s, -80, DP))
+        s = [-50, -100, -100, -100, -100, -100, -75]                   # pegado en −100: no hay rebote
+        self.assertIsNone(gw.doble_pico(s, -80, DP))
+
+    def test_separacion(self):
+        self.assertIsNone(gw.doble_pico([-50, -96, -84, -90, -78], -80, {**DP, "separacion_min": 3}))
+        s = [-50, -96, -75, -76, -77, -76, -75, -90, -78]             # 6 ruedas entre los mínimos: más que 5
+        self.assertIsNone(gw.doble_pico(s, -80, DP))
+        self.assertIsNotNone(gw.doble_pico(s, -80, {**DP, "separacion_max": 6}))
+
+    def test_el_cruce_tiene_que_ser_reciente(self):
+        s = self.BASE + [-60, -50, -40]                                # cruce hace 3 ruedas: fuera de la vigencia de 3 (0, 1 y 2)
+        self.assertIsNone(gw.doble_pico(s, -80, DP))
+        self.assertEqual(gw.doble_pico(s[:-1], -80, DP)["cruce"], [2, -78])
+        sin_cruce = self.BASE[:-1] + [-85]
+        self.assertIsNone(gw.doble_pico(sin_cruce, -80, DP))
+
+    def test_primer_minimo_es_el_fondo_de_la_caida(self):
+        s = [-50, -98, -96, -75, -88, -90, -78]                        # el fondo de la primera caída es −98, no −96
+        self.assertEqual(gw.doble_pico(s, -80, DP)["min1"], [5, -98])
+
+    def test_rebote_debajo_de_la_sobreventa_tambien_vale(self):
+        self.assertIsNotNone(gw.doble_pico([-50, -97, -82, -84, -95, -78], -80, DP))
+
+    def test_huecos_y_otro_limite(self):
+        self.assertIsNone(gw.doble_pico([None] * 8, -80, DP))
+        s = [x + 3 for x in self.BASE]                                 # con sobreventa −77 la misma figura corrida 3 puntos
+        self.assertIsNotNone(gw.doble_pico(s, -77, DP))
+
+    def test_validar(self):
+        for malo in ("1,5,-70,5,2,3", "4,3,-70,5,2,3", "2,5,10,5,2,3", "2,5,-70,-1,2,3", "2,5,-70,5,2,0", "2,13,-70,5,2,3", "2,5,-70", "a,5,-70,5,2,3"):
+            with self.assertRaises(ValueError, msg=malo):
+                gw.con_doble_pico(CP, malo)
+        self.assertIs(gw.con_doble_pico(CP, ""), CP)
+        cp = gw.con_doble_pico(CP, "3;6;-72,5;4;1,5;2")                # con punto y coma acepta coma decimal
+        self.assertEqual(cp["doble_pico"], {"separacion_min": 3, "separacion_max": 6, "techo_rebote": -72.5, "rebote_minimo": 4, "tolerancia": 1.5, "vigencia": 2})
+        self.assertEqual(cp["limites"], "elegidos")
+        self.assertEqual(gw.con_limites(gw.con_doble_pico(CP, "2,5,-70,5,2,3"), 14, -20, -80)["limites"], "fabrica")
+        self.assertEqual(gw.con_limites(cp, 14, -20, -80)["limites"], "elegidos")
+        cfg = json.loads(leer("config_osciladores.json")); del cfg["doble_pico"]
+        with self.assertRaises(ValueError):
+            gw.config_pantalla(cfg)
+
+    def figura_en_precios(self):
+        """Velas que dibujan la figura en el %R de 14: caída, rebote corto, otra caída menos profunda y suba."""
+        c = [100 + 0.3 * k for k in range(40)] + [110, 104, 99, 95, 92, 95, 97, 95, 93.5, 94, 97, 100]
+        return bt.Papel("FIG", "accion", velas_hasta(c, date(2025, 3, 7)))
+
+    def test_fila_trae_la_figura_con_fechas(self):
+        p = self.figura_en_precios()
+        f = gw.fila(p, "accion", CP)
+        s = gw.serie_wr(f["h"], f["l"], f["c"], 14, 16)
+        self.assertIn("doble_pico", f, [round(x, 1) for x in s])
+        dp = f["doble_pico"]
+        self.assertEqual(len(f["fs"]), 16); self.assertEqual(f["fs"][-1], "2025-03-07")
+        for z in ("min1", "rebote", "min2", "cruce"):
+            atras, wr, fecha = dp[z]
+            self.assertEqual(fecha, f["fs"][-1 - atras]); self.assertAlmostEqual(wr, s[-1 - atras], places=1)
+        self.assertLess(dp["min1"][1], -80); self.assertLess(dp["min2"][1], -80); self.assertGreaterEqual(dp["cruce"][1], -80)
+
+    def test_compactar_fechas(self):
+        fs = ["2025-03-0%d" % d for d in range(1, 4)]
+        filas = [{"t": "A", "g": "accion", "fs": fs}, {"t": "B", "g": "accion", "fs": fs}, {"t": "C", "g": "accion", "fs": fs[:2] + ["2025-03-04"]}, {"t": "D", "g": "cedear", "fs": fs}]
+        out, cal = gw.compactar_fechas(filas)
+        self.assertEqual(cal, {"accion": fs, "cedear": fs})
+        self.assertEqual([f.get("fs") for f in out], [None, None, fs[:2] + ["2025-03-04"], None])
+
+    def test_el_js_da_lo_mismo_que_python(self):
+        import random
+        node = shutil.which("node") or ("/opt/node22/bin/node" if os.path.exists("/opt/node22/bin/node") else None)
+        if not node:
+            self.skipTest("sin node")
+        H = leer("docs", "index.html")
+        js = re.search(r"(function wrCalc\(.*?\n)function wrDefectos", H, re.S).group(1)
+        rnd = random.Random(7)
+        series = [[round(rnd.uniform(-100, -60), 1) if rnd.random() > 0.05 else None for _ in range(16)] for _ in range(3000)]
+        series += [self.BASE, [-50, -98, -96, -75, -88, -90, -78], [x + 3 for x in self.BASE]]
+        casos = [(s, -80 if k % 3 else -77, DP if k % 2 else {**DP, "separacion_max": 3, "rebote_minimo": 2, "tolerancia": 0}) for k, s in enumerate(series)]
+        f = gw.fila(self.figura_en_precios(), "accion", CP)
+        prog = js + "var c=" + json.dumps(casos) + ",f=" + json.dumps(f) + ";console.log(JSON.stringify({dp:c.map(function(x){return wrDoblePico(x[0],x[1],x[2])}),serie:wrSerie(f,14,16)}))"
+        out = json.loads(subprocess.run([node, "-"], input=prog, capture_output=True, text=True, check=True).stdout)   # por stdin: con 3000 series no entra en la línea de comandos
+        hallados = 0
+        for (s, sv, dp), js_r in zip(casos, out["dp"]):
+            py = gw.doble_pico(s, sv, dp)
+            self.assertEqual(js_r, py, (s, sv, dp))
+            hallados += py is not None
+        self.assertGreater(hallados, 20)                                   # la prueba sí ejercita la figura
+        for a, b in zip(out["serie"], gw.serie_wr(f["h"], f["l"], f["c"], 14, 16)):
+            self.assertAlmostEqual(a, b, places=9)
+        self.assertEqual(gw.doble_pico(out["serie"], -80, DP), {z: x[:2] for z, x in f["doble_pico"].items()})
+
+
 class PaginaCorrer(unittest.TestCase):
     def test_inputs_del_formulario(self):
         node = shutil.which("node") or ("/opt/node22/bin/node" if os.path.exists("/opt/node22/bin/node") else None)
@@ -320,6 +467,12 @@ class PaginaCorrer(unittest.TestCase):
         js = re.search(r"(function inputsW\(.*?\n)", H, re.S).group(1)
         out = subprocess.run([node, "-e", js + "console.log(JSON.stringify([inputsW({periodo:14,sobrecompra:-20,sobreventa:-77}),inputsW({})]))"], capture_output=True, text=True, check=True).stdout
         self.assertEqual(json.loads(out), [{"periodo": "14", "sobrecompra": "-20", "sobreventa": "-77"}, {}])
+        js2 = re.search(r"(function wrDpTxt\(.*?\n)", H, re.S).group(1) + re.search(r"(var WR_DP=.*?\]\];)", H, re.S).group(1) + "\n"
+        dp = {"separacion_min": 2, "separacion_max": 4, "techo_rebote": -72.5, "rebote_minimo": 5, "tolerancia": 2, "vigencia": 3}
+        out = subprocess.run([node, "-e", js2 + js + "console.log(JSON.stringify(inputsW({doble_pico:" + json.dumps(dp) + "})))"], capture_output=True, text=True, check=True).stdout
+        txt = json.loads(out)["doble_pico"]
+        self.assertEqual(txt, "2,4,-72.5,5,2,3")
+        self.assertEqual(gw.con_doble_pico(CP, txt)["doble_pico"], dp)        # lo que manda la página lo entiende el generador
 
 
 if __name__ == "__main__":

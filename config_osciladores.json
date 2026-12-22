@@ -3,5 +3,7 @@
   "williams_r": {"periodo": 14, "sobrecompra": -20, "sobreventa": -80},
   "ultimate": {"periodos": [7, 14, 28], "pesos": [4, 2, 1], "sobrecompra": 70, "sobreventa": 30},
   "_comentario_pantalla": "Pantalla WILLIAMS (generar_williams.py): el informe guarda los máximos y mínimos de las últimas 'ruedas' ruedas y los cierres de las últimas 'historia' + 1, para que la página recalcule el %R con el período y los límites que se elijan ahí (sin volver a correr). El período más largo que se puede elegir en la página es ruedas − historia. El período y los límites de fábrica de la pantalla son los de 'williams_r'.",
-  "pantalla_williams": {"ruedas": 30, "historia": 5}
+  "pantalla_williams": {"ruedas": 40, "historia": 15},
+  "_comentario_doble_pico": "Listado «Doble pico Williams» de la pantalla WILLIAMS (figura que propuso el socio; solo AVISO, no es señal de compra). Sobre la serie del %R de las últimas historia + 1 ruedas: dos mínimos debajo del límite de sobreventa separados por separacion_min a separacion_max ruedas; entre los dos, un rebote que no pasa de techo_rebote y sube al menos rebote_minimo puntos sobre el más alto de los dos mínimos; el segundo mínimo igual o más alto que el primero, con tolerancia puntos de margen; y el %R cruzando la sobreventa hacia arriba después del segundo mínimo, en las últimas vigencia ruedas. La página permite cambiarlos y «Correr ahora» los manda; la corrida automática usa estos.",
+  "doble_pico": {"separacion_min": 2, "separacion_max": 5, "techo_rebote": -70, "rebote_minimo": 5, "tolerancia": 2, "vigencia": 3}
 }

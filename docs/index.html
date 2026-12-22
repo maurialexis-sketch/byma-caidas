@@ -1239,7 +1239,10 @@ function pintarSanMarino(r,entrada){
 
 // ---------- WILLIAMS: el %R de todas las acciones y CEDEARs (solo información). El período y los límites se eligen acá y se recalcula en el navegador, sin volver a correr ----------
 // El informe trae, de cada papel, los máximos y mínimos de las últimas ruedas y los últimos cierres; wrCalc es la misma cuenta que osciladores.williams_r (una prueba lo compara).
-var WR_GRUPOS={accion:"Acciones",cedear:"CEDEARs $",cedear_ny:"CEDEARs US$"},WR_CLAVE="williams_params",WR_R=null,WR_VISTA={grupo:"todos",zona:"extremos",buscar:""};
+var WR_GRUPOS={accion:"Acciones",cedear:"CEDEARs $",cedear_ny:"CEDEARs US$"},WR_CLAVE="williams_params",WR_CLAVE_DP="williams_doble_pico",WR_R=null,WR_VISTA={grupo:"todos",zona:"extremos",buscar:""};
+// Segundo listado «Doble pico Williams» (figura del socio; AVISO, no señal de compra). Mismas reglas que generar_williams.doble_pico (una prueba compara las dos).
+var WR_DP=[["separacion_min","Separación mínima entre mínimos (ruedas)","wr-dp-a",true],["separacion_max","Separación máxima entre mínimos (ruedas)","wr-dp-b",true],["techo_rebote","El rebote del medio no pasa de","wr-dp-t",false],
+  ["rebote_minimo","El rebote sube al menos (puntos)","wr-dp-r",false],["tolerancia","El 2º mínimo puede quedar más abajo hasta (puntos)","wr-dp-o",false],["vigencia","Cruce en las últimas (ruedas)","wr-dp-v",true]];
 function wrCalc(h,l,c,n,atras){   // %R de la rueda que está 'atras' ruedas antes de la última; null si faltan ruedas o el máximo y el mínimo son iguales
   atras=atras||0;if(atras>=c.length)return null;
   var H=h.slice(0,h.length-atras),L=l.slice(0,l.length-atras),C=c.slice(0,c.length-atras);
@@ -1252,6 +1255,39 @@ function wrCambio(hoy,ayer,sc,sv){   // igual que generar_williams.cambio
   if(hoy==null||ayer==null)return null;
   if(ayer<sv&&sv<=hoy)return "sale_sobreventa";if(hoy<sv&&sv<=ayer)return "entra_sobreventa";
   if(ayer>sc&&sc>=hoy)return "sale_sobrecompra";if(hoy>sc&&sc>=ayer)return "entra_sobrecompra";return null}
+function wrSerie(f,n,largo){var s=[];for(var a=largo-1;a>=0;a--)s.push(wrCalc(f.h,f.l,f.c,n,a));return s}   // %R de las últimas 'largo' ruedas, de la más vieja a la más nueva
+function wrDoblePico(s,sv,dp){   // igual que generar_williams.doble_pico: {min1,rebote,min2,cruce} con [ruedas atrás, %R] o null
+  var n=s.length,a=dp.separacion_min,b=dp.separacion_max,techo=dp.techo_rebote,reb=dp.rebote_minimo,tol=dp.tolerancia,vig=dp.vigencia,ok=function(x){return x!=null},r2=function(x){return Math.round(x*100)/100};
+  for(var k=n-1;k>=Math.max(0,n-vig);k--){
+    if(k<1||!(ok(s[k])&&ok(s[k-1])&&s[k-1]<sv&&sv<=s[k]))continue;
+    for(var j=k-1;j>=0&&ok(s[j])&&s[j]<sv;j--){
+      if(s[j]!==Math.min.apply(null,s.slice(j,k)))continue;
+      for(var i=j-a;i>=j-b;i--){
+        if(i<0)break;
+        var medio=s.slice(i+1,j);
+        if(!ok(s[i])||s[i]>=sv||!medio.every(ok))continue;
+        var r=Math.max.apply(null,medio),p=i+1+medio.indexOf(r);
+        if(r>techo||r-Math.max(s[i],s[j])<reb)continue;
+        if(s[i]!==Math.min.apply(null,s.slice(i,p+1))||s[j]!==Math.min.apply(null,s.slice(p,k))||s[j]<s[i]-tol)continue;
+        if(i>0&&ok(s[i-1])&&s[i-1]<s[i])continue;
+        return {min1:[n-1-i,r2(s[i])],rebote:[n-1-p,r2(r)],min2:[n-1-j,r2(s[j])],cruce:[n-1-k,r2(s[k])]}}}}
+  return null}
+function wrDpDefectos(r){var c=r.criterios||{};return c.doble_pico_fabrica||c.doble_pico||null}   // null: informe anterior al listado (no trae las ruedas que hacen falta)
+function wrDpValidar(o,largo){   // mismas reglas que generar_williams.validar_doble_pico; devuelve la lista de errores
+  var e=[],ent=function(x,m){return Number.isInteger(x)&&x>=m},num=function(x){return typeof x==="number"&&isFinite(x)};
+  if(!(ent(o.separacion_min,2)&&ent(o.separacion_max,2)&&o.separacion_min<=o.separacion_max))e.push("Doble pico: la separación entre mínimos va de 2 ruedas en adelante, y la mínima no puede ser mayor que la máxima.");
+  if(!ent(o.vigencia,1))e.push("Doble pico: la vigencia del cruce es un número entero de 1 rueda o más.");
+  else if(ent(o.separacion_max,2)&&o.separacion_max+o.vigencia+1>largo)e.push("Doble pico: separación máxima + vigencia + 1 no puede pasar de "+largo+" ruedas (las que trae el informe).");
+  if(!(num(o.techo_rebote)&&o.techo_rebote<=0&&o.techo_rebote>=-100))e.push("Doble pico: el techo del rebote es un número de 0 a −100 (por ejemplo −70).");
+  if(!(num(o.rebote_minimo)&&o.rebote_minimo>=0))e.push("Doble pico: el rebote mínimo es un número de 0 o más (por ejemplo 5).");
+  if(!(num(o.tolerancia)&&o.tolerancia>=0))e.push("Doble pico: la tolerancia es un número de 0 o más (por ejemplo 2).");
+  return e}
+function wrDpLargo(r){return ((r.criterios||{}).historia||5)+1}
+function wrDpGuardados(r){var d=wrDpDefectos(r),g=null;if(!d)return null;try{g=JSON.parse(localStorage.getItem(WR_CLAVE_DP)||"null")}catch(e){}
+  if(!g||typeof g!=="object")return d;var o={};WR_DP.forEach(function(x){o[x[0]]=g[x[0]]});return wrDpValidar(o,wrDpLargo(r)).length?d:o}
+function wrDpTxt(o){return WR_DP.map(function(x){return String(o[x[0]])}).join(",")}   // lo que viaja al workflow (entrada doble_pico)
+function wrFechas(f,r){return f.fs||((r.grupos||{})[f.g]||{}).fechas||null}   // fechas de las últimas ruedas del papel (las del grupo, salvo que el papel tenga otras)
+function wrPuntoTxt(x,fs){var d=fs&&x[0]<fs.length?fs[fs.length-1-x[0]]:null;return "<b>"+fnu(x[1],1)+"</b><small>"+(d?dmy(d):"hace "+x[0]+" ruedas")+"</small>"}
 var WR_TXT_CAMBIO={sale_sobreventa:"salió de sobreventa",entra_sobreventa:"entró en sobreventa",sale_sobrecompra:"salió de sobrecompra",entra_sobrecompra:"entró en sobrecompra"};
 function wrDefectos(r){var c=r.criterios||{},w=c.williams_r_fabrica||c.williams_r||{};   // los de fábrica (un informe corrido con otros límites trae los de fábrica aparte)
   return {periodo:w.periodo||14,sobrecompra:w.sobrecompra!=null?w.sobrecompra:-20,sobreventa:w.sobreventa!=null?w.sobreventa:-80}}
@@ -1268,17 +1304,21 @@ function wrLeer(r){   // los tres valores del formulario, validados: {vals, errs
   if(sc==null||sc>0||sc<-100)errs.push("Sobrecompra: un número de 0 a −100 (por ejemplo −20).");
   if(sv==null||sv>0||sv<-100)errs.push("Sobreventa: un número de 0 a −100 (por ejemplo −80).");
   if(sc!=null&&sv!=null&&!(sv<sc))errs.push("La sobreventa tiene que ser más baja que la sobrecompra (por ejemplo −80 y −20).");
-  return {vals:{periodo:p,sobrecompra:sc,sobreventa:sv},errs:errs}}
+  var dp=null;if(wrDpDefectos(r)&&$("wr-dp-a")){dp={};WR_DP.forEach(function(x){dp[x[0]]=num(x[2])});errs=errs.concat(wrDpValidar(dp,wrDpLargo(r)))}
+  return {vals:{periodo:p,sobrecompra:sc,sobreventa:sv,doble_pico:dp},errs:errs}}
 function wrParaCorrer(){   // «Correr ahora»: el período y los límites cargados en la pantalla (o, si no está dibujada, los guardados en este dispositivo)
   if(WR_R&&$("wr-periodo"))return wrLeer(WR_R);
   var g=null;try{g=JSON.parse(localStorage.getItem(WR_CLAVE)||"null")}catch(e){}
-  if(!g||typeof g!=="object")return {vals:{},errs:[]};
-  return {vals:{periodo:g.periodo,sobrecompra:g.sobrecompra,sobreventa:g.sobreventa},errs:[]}}   // los valida el workflow (generar_williams.con_limites)
-function inputsW(v){var o={};["periodo","sobrecompra","sobreventa"].forEach(function(k){if(v[k]!=null)o[k]=String(v[k])});return o}   // vacío = el de fábrica
+  var dp=null;try{dp=JSON.parse(localStorage.getItem(WR_CLAVE_DP)||"null")}catch(e){}
+  if(!g||typeof g!=="object")return {vals:{doble_pico:dp&&typeof dp==="object"?dp:null},errs:[]};
+  return {vals:{periodo:g.periodo,sobrecompra:g.sobrecompra,sobreventa:g.sobreventa,doble_pico:dp&&typeof dp==="object"?dp:null},errs:[]}}   // los valida el workflow (generar_williams.con_limites y con_doble_pico)
+function inputsW(v){var o={};["periodo","sobrecompra","sobreventa"].forEach(function(k){if(v[k]!=null)o[k]=String(v[k])});if(v.doble_pico)o.doble_pico=wrDpTxt(v.doble_pico);return o}   // vacío = el de fábrica
 function wrLimitesTxt(c){var w=c.williams_r||{},fab=c.williams_r_fabrica;   // con qué valores se corrió este informe (lo mismo que dice el mail)
   if(!w.periodo)return "";
   var t="Esta corrida usó %R de <b>"+w.periodo+"</b> ruedas, sobrecompra arriba de <b>"+numTxt(w.sobrecompra)+"</b> y sobreventa debajo de <b>"+numTxt(w.sobreventa)+"</b>";
-  return t+(c.limites==="elegidos"&&fab?" (los que estaban cargados al tocar «Correr ahora»; de fábrica: "+fab.periodo+" · "+numTxt(fab.sobrecompra)+" · "+numTxt(fab.sobreventa)+")":" (los de fábrica)")+". El mail usa los mismos."}
+  t+=(c.limites==="elegidos"&&fab?" (los que estaban cargados al tocar «Correr ahora»; de fábrica: "+fab.periodo+" · "+numTxt(fab.sobrecompra)+" · "+numTxt(fab.sobreventa)+")":" (los de fábrica)");
+  if(c.doble_pico)t+=". Doble pico: "+wrDpTxt(c.doble_pico).replace(/,/g," · ")+(c.doble_pico_fabrica&&wrDpTxt(c.doble_pico)!==wrDpTxt(c.doble_pico_fabrica)?" (de fábrica: "+wrDpTxt(c.doble_pico_fabrica).replace(/,/g," · ")+")":"");
+  return t+". El mail usa los mismos."}
 function wrGrupoTxt(k,g){   // «Acciones 72 de 73 al 18/12 · 1 sin datos»; en ámbar si la rueda del grupo quedó atrás de la que correspondía
   var sd=(g.sin_respuesta||[]).length+(g.sin_datos||[]).length,t="<span"+(g.atrasada?" style=\"color:var(--warn)\"":"")+">"+esc(WR_GRUPOS[k]||k)+" <b>"+fi.format(g.con_datos||0)+"</b>"+(g.pedidos!=null?" de "+fi.format(g.pedidos):"")+" al <b>"+(g.fecha?dmy(g.fecha):"—")+"</b>";
   if(g.pedidos!=null)t+=" · "+sd+" sin datos";
@@ -1287,7 +1327,8 @@ function wrGrupoTxt(k,g){   // «Acciones 72 de 73 al 18/12 · 1 sin datos»; en
   return t+"</span>"}
 function wrFilas(r,v){   // las filas con el %R recalculado con 'v'
   return (r.filas||[]).map(function(f){var hoy=wrCalc(f.h,f.l,f.c,v.periodo,0),ayer=wrCalc(f.h,f.l,f.c,v.periodo,1);
-    return {f:f,wr:hoy,ant:ayer,lect:wrLectura(hoy,v.sobrecompra,v.sobreventa),cambio:wrCambio(hoy,ayer,v.sobrecompra,v.sobreventa)}})}
+    var dp=v.doble_pico?wrDoblePico(wrSerie(f,v.periodo,f.c.length),v.sobreventa,v.doble_pico):null;
+    return {f:f,wr:hoy,ant:ayer,lect:wrLectura(hoy,v.sobrecompra,v.sobreventa),cambio:wrCambio(hoy,ayer,v.sobrecompra,v.sobreventa),dp:dp}})}
 function wrFilaHTML(x,r){
   var f=x.f,g=(r.grupos||{})[f.g]||{},usd=f.g==="cedear_ny",fondo=x.lect==="sobreventa"?"rgba(53,179,126,.14)":x.lect==="sobrecompra"?"rgba(229,84,75,.14)":"",cls=x.lect==="sobreventa"?"go":x.lect==="sobrecompra"?"stop":"";
   var sub=[WR_GRUPOS[f.g]];if(usd&&f.nombre)sub.push(esc(f.nombre));if(usd&&(f.lineas_d||[]).length)sub.push("línea "+f.lineas_d.map(esc).join("/"));
@@ -1297,12 +1338,17 @@ function wrFilaHTML(x,r){
   return "<tr"+(fondo?" style=\"background:"+fondo+"\"":"")+"><td><b style=\"color:var(--text)\">"+esc(f.t)+"</b><small>"+sub.join(" · ")+"</small></td>"+
     "<td class=\""+cls+"\"><b>"+(x.wr==null?"s/d":fnu(x.wr,1))+"</b></td><td>"+(x.ant==null?"s/d":fnu(x.ant,1))+"</td><td>"+(usd?"US$ ":"$ ")+fs.format(f.cierre)+"</td><td>"+monto+"</td></tr>"}
 function wrTabla(L,r){return "<table class=\"bt chica\"><tr><th>Activo</th><th>%R hoy</th><th>%R ayer</th><th>Cierre</th><th>Operado</th></tr>"+L.map(function(x){return wrFilaHTML(x,r)}).join("")+"</table>"}
+function wrTablaDp(L,r){   // el segundo listado: dónde estuvo cada mínimo, el rebote y el cruce, para mirarlo en el gráfico
+  return "<table class=\"bt chica\"><tr><th>Activo</th><th>1er mínimo</th><th>Rebote</th><th>2do mínimo</th><th>Cruce</th><th>%R hoy</th></tr>"+L.map(function(x){
+    var f=x.f,fs=wrFechas(f,r),usd=f.g==="cedear_ny",sub=[WR_GRUPOS[f.g]];if(usd&&f.nombre)sub.push(esc(f.nombre));
+    var monto=usd?(f.monto_miles_usd==null?null:"US$ "+fp.format(f.monto_miles_usd)+" mil"):(f.monto_millones==null?null:fp.format(f.monto_millones)+" M");if(monto)sub.push("operado "+monto);
+    return "<tr style=\"background:rgba(79,143,214,.12)\"><td><b style=\"color:var(--text)\">"+esc(f.t)+"</b><small>"+sub.join(" · ")+"</small></td><td>"+wrPuntoTxt(x.dp.min1,fs)+"</td><td>"+wrPuntoTxt(x.dp.rebote,fs)+"</td><td>"+wrPuntoTxt(x.dp.min2,fs)+"</td><td class=\"go\">"+wrPuntoTxt(x.dp.cruce,fs)+"</td><td>"+(x.wr==null?"s/d":fnu(x.wr,1))+"</td></tr>"}).join("")+"</table>"}
 function wrPintarLista(){
   var r=WR_R;if(!r)return;var f=wrLeer(r);
   $("wr-err").innerHTML=f.errs.map(esc).join("<br>");$("wr-err").hidden=!f.errs.length;
   if(f.errs.length)return;
-  var v=f.vals;try{localStorage.setItem(WR_CLAVE,JSON.stringify(v))}catch(e){}
-  var d=wrDefectos(r);$("wr-fabrica").hidden=v.periodo===d.periodo&&v.sobrecompra===d.sobrecompra&&v.sobreventa===d.sobreventa;
+  var v=f.vals;try{localStorage.setItem(WR_CLAVE,JSON.stringify({periodo:v.periodo,sobrecompra:v.sobrecompra,sobreventa:v.sobreventa}));if(v.doble_pico)localStorage.setItem(WR_CLAVE_DP,JSON.stringify(v.doble_pico))}catch(e){}
+  var d=wrDefectos(r),ddp=wrDpDefectos(r);$("wr-fabrica").hidden=v.periodo===d.periodo&&v.sobrecompra===d.sobrecompra&&v.sobreventa===d.sobreventa&&(!ddp||!v.doble_pico||wrDpTxt(v.doble_pico)===wrDpTxt(ddp));
   var q=WR_VISTA.buscar.trim().toUpperCase(),todas=wrFilas(r,v).filter(function(x){return (WR_VISTA.grupo==="todos"||x.f.g===WR_VISTA.grupo)&&(!q||x.f.t.toUpperCase().indexOf(q)>=0||(x.f.nombre||"").toUpperCase().indexOf(q)>=0)});
   var sv=todas.filter(function(x){return x.lect==="sobreventa"}).sort(function(a,b){return a.wr-b.wr}),
       sc=todas.filter(function(x){return x.lect==="sobrecompra"}).sort(function(a,b){return b.wr-a.wr}),
@@ -1311,6 +1357,10 @@ function wrPintarLista(){
     "<div class=\"stat\"><div class=\"n stop\">"+sc.length+"</div><div class=\"l\">sobrecompra (arriba de "+fnu(v.sobrecompra,0)+")</div></div>"+
     "<div class=\"stat\"><div class=\"n\">"+ne.length+"</div><div class=\"l\">neutrales</div></div><div class=\"stat\"><div class=\"n\">"+todas.length+"</div><div class=\"l\">papeles"+(sd.length?" ("+sd.length+" sin datos)":"")+"</div></div>";
   var z=WR_VISTA.zona,h="",bloque=function(tit,cls,L,vacio){return "<h3 class=\"bt\"><span class=\""+cls+"\">"+tit+"</span> <small style=\"font-weight:400;color:var(--muted)\">· "+L.length+" papeles</small></h3>"+(L.length?wrTabla(L,r):"<div class=\"nota\" style=\"margin:0 0 10px\">"+vacio+"</div>")};
+  if(ddp){var dps=todas.filter(function(x){return x.dp}).sort(function(a,b){return a.dp.cruce[0]-b.dp.cruce[0]||(a.f.t<b.f.t?-1:1)});
+    h+="<h3 class=\"bt\"><span style=\"color:var(--accent)\">◆ Doble pico Williams</span> <small style=\"font-weight:400;color:var(--muted)\">· "+dps.length+" papeles · aviso para mirar el gráfico, no es señal de compra</small></h3>"+
+      (dps.length?wrTablaDp(dps,r):"<div class=\"nota\" style=\"margin:0 0 10px\">Ningún papel dibujó la figura con estos valores.</div>")}
+  else h+="<div class=\"nota\" style=\"margin:0 0 10px\">Este informe es anterior al listado «Doble pico Williams» (no trae las ruedas que hacen falta). Aparece desde la próxima corrida.</div>";
   if(z==="extremos"||z==="sobreventa"||z==="todos")h+=bloque("Sobreventa","go",sv,"Ninguno con estos valores.");
   if(z==="extremos"||z==="sobrecompra"||z==="todos")h+=bloque("Sobrecompra","stop",sc,"Ninguno con estos valores.");
   if(z==="todos")h+=bloque("Neutrales","",ne,"Ninguno.")+(sd.length?"<div class=\"nota\">Sin datos suficientes para "+v.periodo+" ruedas (o sin movimiento): "+sd.map(function(x){return esc(x.f.t)}).join(", ")+".</div>":"");
@@ -1325,7 +1375,7 @@ function pintarSalteoW(r,entrada){
   $("out").innerHTML=h}
 function pintarWilliams(r,entrada){
   if(r.salteado)return pintarSalteoW(r,entrada);
-  WR_R=r;var v=wrGuardados(r),d=wrDefectos(r),c=r.criterios||{},G=r.grupos||{},max=c.periodo_max||25,U=r.universo||{},h="";
+  WR_R=r;var v=wrGuardados(r),d=wrDefectos(r),vdp=wrDpGuardados(r),ddp=wrDpDefectos(r),c=r.criterios||{},G=r.grupos||{},max=c.periodo_max||25,U=r.universo||{},h="";
   $("hora").textContent="Williams · datos al "+(r.fecha_datos?dmy2(r.fecha_datos):"—");
   $("info").innerHTML="Informe de "+dmy(entrada.fecha)+" "+entrada.hora+" · "+fi.format((r.filas||[]).length)+" papeles con datos de "+fi.format(U.pedidos||0)+" pedidos a Yahoo";
   h+="<div class=\"aviso ambar\"><b>Solo información, no es una recomendación.</b> El Williams %R dice dónde cerró cada papel dentro de su rango de las últimas ruedas: cerca de 0, arriba de todo (<b class=\"stop\">sobrecompra</b>); cerca de −100, abajo de todo (<b class=\"go\">sobreventa</b>). No dice cuándo se da vuelta.</div>";
@@ -1342,21 +1392,23 @@ function pintarWilliams(r,entrada){
     "<label>Grupo<select id=\"wr-grupo\"><option value=\"todos\">Todos</option><option value=\"accion\">Acciones argentinas</option><option value=\"cedear\">CEDEARs en pesos</option><option value=\"cedear_ny\">CEDEARs en dólares</option></select></label>"+
     "<label>Mostrar<select id=\"wr-zona\"><option value=\"extremos\">Sobreventa y sobrecompra</option><option value=\"sobreventa\">Solo sobreventa</option><option value=\"sobrecompra\">Solo sobrecompra</option><option value=\"todos\">Todos (con neutrales)</option></select></label>"+
     "<label>Buscar<input id=\"wr-buscar\" type=\"text\" autocomplete=\"off\" autocapitalize=\"characters\" spellcheck=\"false\" placeholder=\"ticker o empresa\"></label></div>"+
+    (vdp?"<div style=\"margin-top:14px;font-weight:600;font-size:13.5px;color:var(--accent)\">◆ Doble pico Williams</div><div class=\"pgrid\" style=\"margin-top:6px\">"+WR_DP.map(function(x){return "<label>"+x[1]+"<input id=\""+x[2]+"\" type=\"text\" inputmode=\""+(x[3]?"numeric":"decimal")+"\" autocomplete=\"off\" value=\""+numTxt(vdp[x[0]])+"\"><small>de fábrica "+numTxt(ddp[x[0]])+"</small></label>"}).join("")+"</div>":"")+
     "<div id=\"wr-err\" class=\"aviso rojo\" hidden style=\"margin-top:10px\"></div>"+
-    "<div style=\"margin-top:10px\"><button id=\"wr-fabrica\" type=\"button\" class=\"sec\">Volver a los de fábrica ("+d.periodo+" · "+numTxt(d.sobrecompra)+" · "+numTxt(d.sobreventa)+")</button></div>"+
-    "<div class=\"nota\">«Correr ahora» corre con estos valores y el mail los muestra. La corrida automática (19:15 y 08:30) usa siempre los de fábrica, que salen de <code>config_osciladores.json</code>.</div></details>";
+    "<div style=\"margin-top:10px\"><button id=\"wr-fabrica\" type=\"button\" class=\"sec\">Volver a los de fábrica ("+d.periodo+" · "+numTxt(d.sobrecompra)+" · "+numTxt(d.sobreventa)+(ddp?" y los del doble pico":"")+")</button></div>"+
+    "<div class=\"nota\">«Correr ahora» corre con estos valores (también los del doble pico) y el mail los muestra. La corrida automática (19:15 y 08:30) usa siempre los de fábrica, que salen de <code>config_osciladores.json</code>.</div></details>";
   h+="<div class=\"stats\" id=\"wr-stats\"></div><div id=\"wr-lista\"></div>";
   h+="<details><summary>Cómo se arma</summary><ul class=\"nota\" style=\"margin-top:6px;padding-left:18px\">"+
     "<li><b>Williams %R</b> de N ruedas = (máximo de N ruedas − cierre) ÷ (máximo − mínimo) × −100. Va de 0 a −100. Por encima del límite de sobrecompra, <b class=\"stop\">rojo</b>; por debajo del de sobreventa, <b class=\"go\">verde</b>; justo en el límite o entre los dos, neutral. «%R ayer» es el de la rueda anterior con el mismo período, y la etiqueta dice si cruzó un límite entre ayer y hoy.</li>"+
     "<li><b>Qué papeles</b>: todas las acciones (paneles líder y general) y todos los CEDEARs que cotizan en pesos en BYMA, que es lo que ofrece Bull Market; la lista sale de "+esc((r.datos||{}).fuente_lista||"los paneles de BYMA")+". Además, los CEDEARs que Bull Market ofrece en dólares (la lista de su PDF, la misma de SAINT MARINO DÓLAR).</li>"+
     "<li><b>Precios</b>: Yahoo Finance. Acciones y CEDEARs en pesos con la línea de BYMA en Yahoo («.BA»): el %R del CEDEAR en pesos incluye el movimiento del dólar. CEDEARs en dólares con el gráfico de la empresa en la bolsa de Nueva York, en US$. Los splits se ajustan. Un papel con pocas operaciones puede tener máximos y mínimos pobres en Yahoo y un %R poco confiable: mirá la columna «Operado».</li>"+
     "<li><b>Operado</b>: en pesos, el monto de la última rueda según Yahoo (cierre × volumen, en millones). En dólares, lo operado hoy en la línea D del CEDEAR en BYMA (data912), en miles de US$.</li>"+
-    "<li>Una fila que dice «dato del …» no tuvo cotización en la última rueda: su %R es de ese día.</li></ul></details>";
+    "<li>Una fila que dice «dato del …» no tuvo cotización en la última rueda: su %R es de ese día.</li>"+
+    "<li><b>◆ Doble pico Williams</b> (la figura que propuso tu socio; es un aviso, no una señal de compra): con el período y la sobreventa de arriba, el %R marca <b>dos mínimos debajo de la sobreventa</b> separados por las ruedas elegidas; entre los dos hay un <b>rebote</b> que no pasa del techo y sube al menos los puntos elegidos sobre el más alto de los dos mínimos; el <b>segundo mínimo queda igual o más alto que el primero</b> (con la tolerancia de margen: 1º −96 y 2º −90 vale; 2º −99 no); y después del segundo el %R <b>cruza la sobreventa hacia arriba</b> dentro de las últimas ruedas elegidas. Cada fila dice el %R y la fecha de cada punto para buscarlo en el gráfico. Ojo: el %R no baja de −100, así que en caídas fuertes los dos mínimos quedan pegados abajo y la figura dice poco.</li></ul></details>";
   $("out").innerHTML=h;
   $("wr-grupo").value=WR_VISTA.grupo;$("wr-zona").value=WR_VISTA.zona;$("wr-buscar").value=WR_VISTA.buscar;
   $("wr-ctl").addEventListener("input",function(ev){var id=ev.target.id;if(id==="wr-grupo")WR_VISTA.grupo=ev.target.value;else if(id==="wr-zona")WR_VISTA.zona=ev.target.value;else if(id==="wr-buscar")WR_VISTA.buscar=ev.target.value;wrPintarLista()});
   $("wr-ctl").addEventListener("change",function(ev){var id=ev.target.id;if(id==="wr-grupo"||id==="wr-zona"){WR_VISTA[id==="wr-grupo"?"grupo":"zona"]=ev.target.value;wrPintarLista()}});
-  $("wr-fabrica").addEventListener("click",function(){$("wr-periodo").value=d.periodo;$("wr-sc").value=numTxt(d.sobrecompra);$("wr-sv").value=numTxt(d.sobreventa);wrPintarLista()});
+  $("wr-fabrica").addEventListener("click",function(){$("wr-periodo").value=d.periodo;$("wr-sc").value=numTxt(d.sobrecompra);$("wr-sv").value=numTxt(d.sobreventa);if(ddp)WR_DP.forEach(function(x){$(x[2]).value=numTxt(ddp[x[0]])});wrPintarLista()});
   wrPintarLista()}
 
 function urlTaller(){var gh=ghRepo();return gh?"https://github.com/"+gh.o+"/"+gh.r+"/actions/workflows/"+(fn==="informe"?"informe":fn==="sanmarino"?"sanmarino":fn==="sanmarinodolar"?"sanmarinodolar":fn==="williams"?"williams":fn==="backtest"?"backtest":"caidas")+".yml":null}

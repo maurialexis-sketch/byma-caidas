@@ -387,12 +387,22 @@ drawdown −68,5%, 13 días de duración media. **Sin costos habría dado +0,4%*
 - **Cálculo**: %R de N ruedas = (máximo de N ruedas − cierre) ÷ (máximo − mínimo) × −100, de 0 a −100. Es la misma cuenta de las fichas (`osciladores.williams_r`). Por encima del límite de sobrecompra = sobrecompra;
   por debajo del de sobreventa = sobreventa; en el límite o entre los dos = neutral. Muestra también el %R de la rueda anterior y si cruzó un límite entre ayer y hoy.
 - **Parámetros editables en la página**: período (de fábrica **14**, de 2 a 25 ruedas), sobrecompra (de fábrica **−20**) y sobreventa (de fábrica **−80**). Se recalcula al instante, sin volver a correr,
-  porque el informe trae los máximos y mínimos de las últimas 30 ruedas y los últimos 6 cierres de cada papel (`config_osciladores.json` → `pantalla_williams`). Lo que se elige queda guardado en ese dispositivo
+  porque el informe trae los máximos y mínimos de las últimas 40 ruedas y los últimos 16 cierres de cada papel (`config_osciladores.json` → `pantalla_williams`). Lo que se elige queda guardado en ese dispositivo
   y no cambia la corrida automática, que usa los de fábrica (`config_osciladores.json` → `williams_r`, los mismos de las fichas). Filtros: grupo, zona y búsqueda por ticker o empresa.
 - **Corridas**: a demanda con «Correr ahora», que corre **con el período y los límites que estén cargados en la página** (entradas `periodo`, `sobrecompra`, `sobreventa` del workflow;
   vacías = las de fábrica; no se guardan), y automática de lunes a viernes a las 22:15 UTC (19:15 en Argentina), con BYMA y Nueva York cerrados, más una segunda pasada a las 08:30
   por si a la noche Yahoo no tenía la rueda. Si ningún grupo tiene la rueda que corresponde (feriado) o Yahoo no devuelve datos, **saltea y lo avisa**. Si un grupo está al día y otro no, publica con un aviso.
-- Copia en claro por mail (asunto «Caídas BYMA | Williams | AAAA-MM-DD»): los papeles en sobreventa y sobrecompra de cada grupo, con los valores de la corrida. El adjunto va sin las series de precios.
+- Copia en claro por mail (asunto «Caídas BYMA | Williams | AAAA-MM-DD»): los papeles en sobreventa y sobrecompra de cada grupo, con los valores de la corrida, y el listado «Doble pico Williams». El adjunto va sin las series de precios.
+- **Segundo listado: «◆ Doble pico Williams»** (pedido del 22/12/2026; la figura 2 que propuso el socio). Es un **aviso para mirar el gráfico, no una señal de compra**. Sobre la serie del %R
+  de las últimas 16 ruedas, con el período y la sobreventa de la pantalla, un papel entra si (`generar_williams.doble_pico`, la página repite la misma cuenta en `wrDoblePico` y una prueba compara las dos):
+  - hay **dos mínimos debajo de la sobreventa** (−80 de fábrica) separados por **2 a 5 ruedas**;
+  - entre los dos, un **rebote que no pasa de −70** y sube **al menos 5 puntos** sobre el más alto de los dos mínimos (sin este piso, un %R pegado en −100 varias ruedas contaba como dos mínimos);
+  - el **segundo mínimo es igual o más alto que el primero, con 2 puntos de margen** (1º −96 y 2º −90 vale; 1º −96 y 2º −99 no);
+  - y después del segundo mínimo el %R **cruza la sobreventa hacia arriba** en las **últimas 3 ruedas**.
+  Cada fila muestra el %R y la fecha del primer mínimo, del rebote, del segundo mínimo y del cruce, y el %R de hoy. Los seis valores (`config_osciladores.json` → `doble_pico`) se cambian en la misma
+  pantalla, se recalcula al instante y «Correr ahora» los manda (entrada `doble_pico` del workflow, «sep_min,sep_max,techo,rebote_min,tolerancia,vigencia»; vacía = los de fábrica). La corrida automática usa los de fábrica.
+  Límite conocido: el %R no baja de −100, así que en caídas fuertes los dos mínimos quedan pegados abajo y la figura distingue poco. Para tener la serie, el informe pasó de 30 a 40 ruedas de máximos y mínimos y de 6 a 16 cierres
+  (pesa más, ~1 MB cifrado); las fechas de las ruedas viajan una vez por grupo (`grupos.<g>.fechas`) salvo en los papeles que no cotizaron algún día (`fs` en la fila). Los informes anteriores no traen el listado y la página lo dice.
 - **Con qué límites y cuántos papeles** (pedido del 19/12/2026): el 18/12 una corrida manual «con −77» salió con −80, porque «Correr ahora» no mandaba nada al workflow (el −77 solo cambiaba
   la pantalla), y los conteos de dos corridas no se podían comparar porque entre una y otra cambió cuántos papeles tenían datos. Desde ahora:
   - «Correr ahora» manda el período y los límites de la pantalla, el workflow los valida con las mismas reglas que la página (`generar_williams.con_limites`; si no valen, la corrida falla con el motivo)

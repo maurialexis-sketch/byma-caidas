@@ -11,9 +11,12 @@ La lista de papeles en pesos sale de los paneles de BYMA (conector.universo; si 
 El informe guarda, de cada papel, los máximos y mínimos de las últimas ruedas y los últimos cierres (config_osciladores.json → pantalla_williams), así la página recalcula
 el %R con el período y los límites que se elijan ahí, sin volver a correr. El %R que viaja calculado (y el del mail) usa los de fábrica (config_osciladores.json → williams_r) o, en una corrida manual desde «Correr ahora»,
 los que la persona tenía cargados en la página (--periodo, --sobrecompra, --sobreventa). El informe y el mail dicen con cuáles se corrió.
+Segundo listado, «Doble pico Williams» (doble_pico): la figura de dos mínimos debajo de la sobreventa con un rebote corto entre ellos y el cruce hacia arriba después del segundo
+(config_osciladores.json → doble_pico). Es un AVISO para mirar el gráfico, no una señal de compra.
 
     python generar_williams.py                      CLAVE_ACCESO en el entorno (en GitHub: un "secret")
     python generar_williams.py --periodo=14 --sobrecompra=-20 --sobreventa=-77   corrida manual con el período y los límites elegidos en la página (vacío = el de fábrica)
+    python generar_williams.py --doble-pico=2,5,-70,5,2,3   corrida manual con los parámetros del listado «Doble pico Williams» elegidos en la página (vacío = los de fábrica)
     python generar_williams.py --programado         corrida automática: si ningún grupo tiene la rueda que corresponde, saltea y avisa (no falla)
     python generar_williams.py --programado --repaso  segunda pasada de la mañana: publica solo si la rueda anterior todavía no tiene informe completo
     python generar_williams.py --cache c.json       guarda/usa el histórico bajado (desarrollo local)
@@ -58,7 +61,28 @@ def config_pantalla(cfg=None):
     if w["periodo"] > ruedas - historia:
         raise ValueError(f"config_osciladores.json: el período de fábrica del %R ({w['periodo']}) no entra en la pantalla (ruedas − historia = {ruedas - historia})")
     fab = {"periodo": w["periodo"], "sobrecompra": w["sobrecompra"], "sobreventa": w["sobreventa"]}
-    return {**fab, "ruedas": ruedas, "historia": historia, "periodo_max": ruedas - historia, "fabrica": fab, "limites": "fabrica"}
+    dp = validar_doble_pico(cfg.get("doble_pico"), historia, "config_osciladores.json: 'doble_pico'")
+    return {**fab, "ruedas": ruedas, "historia": historia, "periodo_max": ruedas - historia, "fabrica": fab, "limites": "fabrica",
+            "doble_pico": dp, "doble_pico_fabrica": dict(dp)}
+
+
+DP_CLAVES = ("separacion_min", "separacion_max", "techo_rebote", "rebote_minimo", "tolerancia", "vigencia")
+
+
+def validar_doble_pico(dp, historia, donde="Doble pico"):
+    """Los parámetros del listado «Doble pico Williams», validados (mismas reglas que la página, wrDpLeer). ValueError si no valen."""
+    if not isinstance(dp, dict) or any(k not in dp for k in DP_CLAVES):
+        raise ValueError(f"{donde}: faltan valores ({', '.join(DP_CLAVES)})")
+    a, b, vig = dp["separacion_min"], dp["separacion_max"], dp["vigencia"]
+    if not (osciladores._entero(a, 2) and osciladores._entero(b, 2) and a <= b and osciladores._entero(vig, 1)):
+        raise ValueError(f"{donde}: la separación entre mínimos va de 2 ruedas en adelante (mínima <= máxima) y la vigencia del cruce es de 1 rueda o más")
+    if b + vig + 1 > historia + 1:
+        raise ValueError(f"{donde}: separación máxima ({b}) + vigencia ({vig}) + 1 no entra en las {historia + 1} ruedas de %R que trae el informe")
+    if not (osciladores._numero(dp["techo_rebote"]) and -100 <= dp["techo_rebote"] <= 0):
+        raise ValueError(f"{donde}: el techo del rebote es un número de 0 a −100")
+    if not (osciladores._numero(dp["rebote_minimo"]) and dp["rebote_minimo"] >= 0 and osciladores._numero(dp["tolerancia"]) and dp["tolerancia"] >= 0):
+        raise ValueError(f"{donde}: el rebote mínimo y la tolerancia son números de 0 o más")
+    return {k: dp[k] for k in DP_CLAVES}
 
 
 def _num(texto):
@@ -70,6 +94,20 @@ def _num(texto):
     except ValueError:
         raise ValueError(f"«{texto}» no es un número")
     return int(x) if x == int(x) else x
+
+
+def con_doble_pico(cp, texto=None):
+    """El 'cp' con los parámetros del doble pico elegidos en la página: «separacion_min,separacion_max,techo_rebote,rebote_minimo,tolerancia,vigencia» (vacío = los de fábrica).
+    Acepta coma decimal si los valores van separados por punto y coma. ValueError si no valen."""
+    if texto is None or str(texto).strip() == "":
+        return cp
+    t = str(texto).strip()
+    partes = [x.strip() for x in (t.split(";") if ";" in t else t.split(","))]
+    if len(partes) != len(DP_CLAVES):
+        raise ValueError(f"Doble pico: van {len(DP_CLAVES)} valores ({', '.join(DP_CLAVES)}); llegó «{texto}».")
+    dp = dict(zip(DP_CLAVES, (_num(x) for x in partes)))
+    dp = validar_doble_pico(dp, cp["historia"])
+    return {**cp, "doble_pico": dp, "limites": "elegidos" if dp != cp["doble_pico_fabrica"] or cp["limites"] == "elegidos" else cp["limites"]}
 
 
 def con_limites(cp, periodo=None, sobrecompra=None, sobreventa=None):
@@ -87,7 +125,7 @@ def con_limites(cp, periodo=None, sobrecompra=None, sobreventa=None):
     if not sv < sc:
         raise ValueError(f"La sobreventa ({sv}) tiene que ser más baja que la sobrecompra ({sc}).")
     elegidos = {"periodo": p, "sobrecompra": sc, "sobreventa": sv}
-    return {**cp, **elegidos, "limites": "fabrica" if elegidos == cp["fabrica"] else "elegidos"}
+    return {**cp, **elegidos, "limites": "fabrica" if elegidos == cp["fabrica"] and cp.get("doble_pico") == cp.get("doble_pico_fabrica") else "elegidos"}
 
 
 def sig(x, d=DECIMALES):
@@ -121,6 +159,50 @@ def cambio(hoy, ayer, sc, sv):
     return None
 
 
+def serie_wr(h, l, c, n, largo):
+    """El %R de las últimas 'largo' ruedas, de la más vieja a la más nueva (None donde faltan ruedas). Misma cuenta que williams_en."""
+    return [williams_en(h, l, c, n, atras) for atras in range(largo - 1, -1, -1)]
+
+
+def doble_pico(s, sv, dp):
+    """Figura «doble pico» en la serie del %R 's' (de la más vieja a la más nueva), o None. Solo AVISO: no es una señal de compra.
+    Cuenta, con sv = límite de sobreventa:
+      cruce      el %R pasa de debajo de sv a sv o más (s[k-1] < sv <= s[k]) en las últimas 'vigencia' ruedas (si hay varios, el más reciente);
+      2º mínimo  el más bajo entre el rebote y el cruce, debajo de sv, y desde él hasta el cruce el %R sigue debajo de sv;
+      1º mínimo  'separacion_min' a 'separacion_max' ruedas antes del 2º, debajo de sv, el más bajo entre él y el rebote, y no más alto que la rueda anterior;
+      rebote     el %R más alto entre los dos mínimos: no pasa de 'techo_rebote' y sube al menos 'rebote_minimo' puntos sobre el más alto de los dos mínimos;
+      el 2º mínimo es igual o más alto que el 1º, con 'tolerancia' puntos de margen (1º −96 y 2º −97 vale con tolerancia 2; 2º −99 no).
+    Devuelve {'min1','rebote','min2','cruce'}: cada uno [ruedas atrás desde la última, %R]."""
+    n = len(s)
+    a, b, techo, reb, tol, vig = (dp[k] for k in DP_CLAVES)
+    ok = lambda x: x is not None
+    for k in range(n - 1, max(0, n - vig) - 1, -1):
+        if k < 1 or not (ok(s[k]) and ok(s[k - 1]) and s[k - 1] < sv <= s[k]):
+            continue
+        j = k - 1
+        while j >= 0 and ok(s[j]) and s[j] < sv:                         # el 2º mínimo está en el tramo debajo de sv que termina en el cruce
+            tramo = s[j:k]
+            if s[j] == min(tramo):
+                for i in range(j - a, j - b - 1, -1):
+                    if i < 0:
+                        break
+                    medio = s[i + 1:j]
+                    if not ok(s[i]) or s[i] >= sv or not all(ok(x) for x in medio):
+                        continue
+                    r = max(medio)
+                    p = i + 1 + medio.index(r)
+                    if r > techo or r - max(s[i], s[j]) < reb:
+                        continue
+                    if s[i] != min(s[i:p + 1]) or s[j] != min(s[p:k]) or s[j] < s[i] - tol:
+                        continue
+                    if i > 0 and ok(s[i - 1]) and s[i - 1] < s[i]:
+                        continue
+                    r2 = lambda x: round(x, 2)
+                    return {"min1": [n - 1 - i, r2(s[i])], "rebote": [n - 1 - p, r2(r)], "min2": [n - 1 - j, r2(s[j])], "cruce": [n - 1 - k, r2(s[k])]}
+            j -= 1
+    return None
+
+
 def fila(papel, grupo, cp, extra=None):
     """La fila de un papel: sus últimas ruedas (para que la página recalcule) y el %R de fábrica de hoy y de ayer con su lectura. None si no tiene ruedas suficientes."""
     if len(papel.c) < 2:
@@ -132,7 +214,10 @@ def fila(papel, grupo, cp, extra=None):
     out = {"t": papel.ticker, "g": grupo, "f": str(papel.f[-1]), "cierre": sig(papel.c[-1]),
            "h": [sig(x) for x in papel.h[-r:]], "l": [sig(x) for x in papel.l[-r:]], "c": [sig(x) for x in papel.c[-k:]],
            "wr": r2(wr), "wr_ant": r2(ant), "lectura": osciladores.lectura(wr, cp["sobrecompra"], cp["sobreventa"]),
-           "cambio": cambio(wr, ant, cp["sobrecompra"], cp["sobreventa"])}
+           "cambio": cambio(wr, ant, cp["sobrecompra"], cp["sobreventa"]), "fs": [str(x) for x in papel.f[-k:]]}
+    dp = doble_pico(serie_wr(out["h"], out["l"], out["c"], cp["periodo"], k), cp["sobreventa"], cp["doble_pico"])   # sobre las series que viajan: la página da lo mismo
+    if dp:
+        out["doble_pico"] = {z: [d, v, out["fs"][len(out["fs"]) - 1 - d] if d < len(out["fs"]) else None] for z, (d, v) in dp.items()}   # [ruedas atrás, %R, fecha]
     if papel.ajustes:
         out["ajustes"] = [{"fecha": a["fecha"], "razon": a["razon"], "tipo": a["tipo"]} for a in papel.ajustes[-2:]]
     out.update(extra or {})
@@ -196,12 +281,30 @@ def bajar(pedidos, cache=None):
 
 def criterios(cp):
     """Con qué período y límites se corrió, y los de fábrica (la página vuelve a estos con su botón)."""
-    return {"williams_r": {k: cp[k] for k in ("periodo", "sobrecompra", "sobreventa")}, "williams_r_fabrica": dict(cp["fabrica"]), "limites": cp["limites"]}
+    return {"williams_r": {k: cp[k] for k in ("periodo", "sobrecompra", "sobreventa")}, "williams_r_fabrica": dict(cp["fabrica"]), "limites": cp["limites"],
+            "doble_pico": dict(cp["doble_pico"]), "doble_pico_fabrica": dict(cp["doble_pico_fabrica"])}
+
+
+def compactar_fechas(filas):
+    """Las fechas de las últimas ruedas de cada fila ('fs') viajan una sola vez por grupo (las de la mayoría de sus papeles); una fila con otras fechas (no cotizó algún día)
+    conserva las suyas. Devuelve (filas, {grupo: fechas})."""
+    cuenta = {}
+    for f in filas:
+        if f.get("fs"):
+            cuenta.setdefault(f["g"], {}).setdefault(tuple(f["fs"]), 0)
+            cuenta[f["g"]][tuple(f["fs"])] += 1
+    cal = {g: list(max(c, key=lambda t: (c[t], t))) for g, c in cuenta.items()}
+    out = [({k: v for k, v in f.items() if k != "fs"} if f.get("fs") == cal.get(f["g"]) else f) for f in filas]
+    return out, cal
 
 
 def armar(filas, cp, rel, origen, universo, avisos, datos, grupos=None):
     """Diccionario del informe."""
     grupos = grupos or {g: resumen_grupo(filas, g) for g in GRUPOS}
+    filas, cal = compactar_fechas(filas)
+    for g, fs in cal.items():
+        if g in grupos:
+            grupos[g] = {**grupos[g], "fechas": fs, "doble_pico": sum(1 for f in filas if f["g"] == g and f.get("doble_pico"))}
     fechas = [g["fecha"] for g in grupos.values() if g["fecha"]]
     filas = sorted(filas, key=lambda f: (f["wr"] is None, f["wr"] if f["wr"] is not None else 0, f["g"], f["t"]))
     return {"funcion": FUNCION, "generado": rel.ahora().isoformat(timespec="seconds"), "fecha_datos": max(fechas) if fechas else None, "aviso": AVISO, "nota": NOTA,
@@ -269,6 +372,7 @@ def main():
     ap.add_argument("--periodo", help="corrida manual: período del %%R elegido en la página (vacío = el de fábrica)")
     ap.add_argument("--sobrecompra", help="corrida manual: límite de sobrecompra elegido en la página (vacío = el de fábrica)")
     ap.add_argument("--sobreventa", help="corrida manual: límite de sobreventa elegido en la página (vacío = el de fábrica)")
+    ap.add_argument("--doble-pico", help="corrida manual: parámetros del listado Doble pico elegidos en la página, «sep_min,sep_max,techo,rebote_min,tolerancia,vigencia» (vacío = los de fábrica)")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     contrasena = os.environ.get("CLAVE_ACCESO", "")           # (la contraseña de cifrado: no reasignar este nombre en ningún bucle)
@@ -278,7 +382,7 @@ def main():
     origen = "programada" if a.programado else "manual"
     if not a.programado:                                                    # la corrida automática usa siempre los de fábrica
         try:
-            cp = con_limites(cp, a.periodo, a.sobrecompra, a.sobreventa)
+            cp = con_limites(con_doble_pico(cp, a.doble_pico), a.periodo, a.sobrecompra, a.sobreventa)
         except ValueError as ex:
             sys.exit(f"Valores de Williams no válidos: {ex}")
     gb.log(f"%R de {cp['periodo']} ruedas, sobrecompra arriba de {cp['sobrecompra']}, sobreventa debajo de {cp['sobreventa']} "

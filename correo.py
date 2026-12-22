@@ -151,8 +151,9 @@ def _conteo_williams(x):
 
 
 def _cuerpo_williams(out):
-    """WILLIAMS: por grupo, cuántos papeles entraron y cuáles quedaron afuera, y los papeles en sobreventa y en sobrecompra con los valores de la corrida (los neutrales solo se cuentan)."""
-    lineas = [_limites_williams(out), ""]
+    """WILLIAMS: por grupo, cuántos papeles entraron y cuáles quedaron afuera, los papeles en sobreventa y en sobrecompra con los valores de la corrida (los neutrales solo se cuentan)
+    y el segundo listado, «Doble pico Williams»."""
+    lineas = [_limites_williams(out)] + ([_doble_pico_txt(out)] if _doble_pico_txt(out) else []) + [""]
     filas = out.get("filas") or []
     for g, x in (out.get("grupos") or {}).items():
         usd = x.get("moneda") == "USD"
@@ -165,14 +166,39 @@ def _cuerpo_williams(out):
         lineas += _conteo_williams(x) + [""]
         lineas += _tabla("SOBREVENTA", col, sorted([f for f in propias if f.get("lectura") == "sobreventa"], key=lambda f: f["wr"]), None)
         lineas += _tabla("SOBRECOMPRA", col, sorted([f for f in propias if f.get("lectura") == "sobrecompra"], key=lambda f: -f["wr"]), None)
+        if "doble_pico" in ((out.get("criterios") or {})):                # informes anteriores no traen el segundo listado
+            pico = lambda z: (lambda f: _punto_dp(f["doble_pico"][z]))
+            col_dp = [("papel", lambda f: f["t"]), ("1er mínimo", pico("min1")), ("rebote", pico("rebote")), ("2do mínimo", pico("min2")), ("cruce", pico("cruce")),
+                      ("%R hoy", lambda f: f.get("wr")), monto] + ([("empresa", lambda f: f.get("nombre"))] if usd else [])
+            lineas += _tabla("DOBLE PICO WILLIAMS (aviso, no señal de compra)", col_dp,
+                             sorted([f for f in propias if f.get("doble_pico")], key=lambda f: (f["doble_pico"]["cruce"][0], f["t"])), None)
     return lineas
+
+
+def _punto_dp(x):
+    """[ruedas atrás, %R, fecha] → «-96.4 el 15/12»."""
+    return f"{_n(x[1], 1)} el {_fecha_dm(x[2])[:5]}" if x[2] else f"{_n(x[1], 1)} (hace {x[0]} ruedas)"
+
+
+def _doble_pico_txt(out):
+    """La línea que dice con qué parámetros se armó el listado «Doble pico Williams»."""
+    c = out.get("criterios") or {}
+    dp, fab, sv = c.get("doble_pico"), c.get("doble_pico_fabrica"), (c.get("williams_r") or {}).get("sobreventa", "-")
+    if not dp:
+        return None
+    txt = (f"Doble pico Williams: dos mínimos debajo de {sv} separados por {dp['separacion_min']} a {dp['separacion_max']} ruedas, rebote entre ellos que no pasa de "
+           f"{dp['techo_rebote']} y sube al menos {dp['rebote_minimo']} puntos, segundo mínimo igual o más alto que el primero (margen {dp['tolerancia']} puntos) "
+           f"y cruce de {sv} hacia arriba en las últimas {dp['vigencia']} ruedas.")
+    if fab and dp != fab:
+        txt += " (LOS QUE ELEGISTE AL CORRER; los de fábrica son " + ", ".join(f"{k} {fab[k]}" for k in fab) + ".)"
+    return txt + " Es un aviso para mirar el gráfico, no una señal de compra."
 
 
 def sin_series(out):
     """El informe sin las series de precios de cada fila (máximos, mínimos y cierres que la página usa para recalcular): el adjunto queda liviano y legible."""
     if out.get("funcion") != "williams" or not out.get("filas"):
         return out
-    return {**out, "filas": [{k: v for k, v in f.items() if k not in ("h", "l", "c")} for f in out["filas"]]}
+    return {**out, "filas": [{k: v for k, v in f.items() if k not in ("h", "l", "c", "fs")} for f in out["filas"]]}
 
 
 def cuerpo(out):

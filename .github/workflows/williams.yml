@@ -2,7 +2,7 @@ name: Williams (%R de acciones y CEDEARs)
 
 # Dos formas de correrlo:
 #   1) A demanda: boton "Correr ahora" de la pestana WILLIAMS (o Actions -> Williams -> Run workflow). Corre con el periodo y los limites del %R que esten cargados en la pagina
-#      (entradas periodo, sobrecompra, sobreventa; vacias = las de fabrica de config_osciladores.json). No se guardan: la proxima corrida automatica vuelve a las de fabrica.
+#      (entradas periodo, sobrecompra, sobreventa y doble_pico, el segundo listado; vacias = las de fabrica de config_osciladores.json). No se guardan: la proxima corrida automatica vuelve a las de fabrica.
 #   2) Automatico: lunes a viernes a las 22:15 UTC (19:15 en Argentina), con BYMA (17:30 AR) y Nueva York (16:00 NY) cerrados y despues de las otras tres corridas de la tarde.
 #      Segunda pasada: martes a sabado a las 11:30 UTC (08:30 en Argentina): si la rueda anterior todavia no tiene informe completo (Yahoo no la tenia a la noche, o GitHub no la corrio),
 #      lo publica; si ya lo tiene, o Yahoo sigue sin la rueda, no hace nada (ni informe, ni salteo, ni mail).
@@ -25,6 +25,10 @@ on:
         default: ""
       sobreventa:
         description: "Sobreventa debajo de (vacio = el de fabrica, -80)"
+        required: false
+        default: ""
+      doble_pico:
+        description: "Doble pico: sep_min,sep_max,techo,rebote_min,tolerancia,vigencia (vacio = los de fabrica, 2,5,-70,5,2,3)"
         required: false
         default: ""
 
@@ -69,6 +73,7 @@ jobs:
           W_PERIODO: ${{ inputs.periodo }}               # por variable de entorno, no pegado en el comando: el texto lo escribe la persona
           W_SOBRECOMPRA: ${{ inputs.sobrecompra }}
           W_SOBREVENTA: ${{ inputs.sobreventa }}
+          W_DOBLE_PICO: ${{ inputs.doble_pico }}
         run: |
           EXTRA=""
           if [ "$EVENTO" = "schedule" ]; then EXTRA="--programado"; fi
@@ -76,7 +81,7 @@ jobs:
           if [ "$EVENTO" = "schedule" ]; then
             python generar_williams.py $EXTRA
           else
-            python generar_williams.py "--periodo=$W_PERIODO" "--sobrecompra=$W_SOBRECOMPRA" "--sobreventa=$W_SOBREVENTA"
+            python generar_williams.py "--periodo=$W_PERIODO" "--sobrecompra=$W_SOBRECOMPRA" "--sobreventa=$W_SOBREVENTA" "--doble-pico=$W_DOBLE_PICO"
           fi
       - name: Guardar en el repositorio
         id: guardar
