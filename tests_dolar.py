@@ -135,22 +135,126 @@ class DatosDeYahoo(unittest.TestCase):
         self.assertEqual(g.call_count, ny.REINTENTOS * 2)                                              # dos servidores por intento
 
 
+def respuesta_meta(filas_ts, meta, off=-18000):
+    """Una respuesta de Yahoo con velas y datos del papel (meta)."""
+    r = respuesta(filas_ts, off)
+    r.json.return_value["chart"]["result"][0]["meta"].update(meta)
+    return r
+
+
+class SerieCompletadaHastaLaRuedaCerrada(unittest.TestCase):
+    """El 22 y el 23/12/2026 la serie larga de Yahoo llegó sin la última rueda: la lista salió con los precios del 21 y la programada se salteó."""
+    def ts(self, y, m, d, hora=14, minuto=30):
+        return int(datetime(y, m, d, hora, minuto, tzinfo=UTC).timestamp())
+
+    def fila(self, d, c):
+        return {"date": d, "o": c, "h": c + 1, "l": c - 1, "c": c, "v": 10}
+
+    def test_el_pedido_corto_agrega_la_rueda_que_le_falta_a_la_larga(self):
+        largo = [self.fila("2026-12-19", 10), self.fila("2026-12-21", 11)]
+        corto = [self.fila("2026-12-19", 99), self.fila("2026-12-21", 99), self.fila("2026-12-22", 12)]
+        filas, de = ny.completar_serie(largo, corto, {})
+        self.assertEqual([(f["date"], f["c"]) for f in filas], [("2026-12-19", 10), ("2026-12-21", 11), ("2026-12-22", 12)])     # no pisa lo que la larga ya tiene
+        self.assertEqual(de, "corto")
+        self.assertEqual(ny.completar_serie(largo, largo, {}), (largo, None))                                                     # nada que completar
+
+    def test_una_serie_larga_cortada_semanas_atras_cuenta_como_sin_respuesta(self):
+        with self.assertRaises(requests.ConnectionError):
+            ny.completar_serie([self.fila("2026-10-13", 10)], [self.fila("2026-11-24", 11), self.fila("2026-12-22", 12)], {})
+
+    def test_la_rueda_cerrada_de_los_datos_del_papel_completa_la_ultima(self):
+        largo = [self.fila("2026-12-21", 11)]
+        meta = {"gmtoffset": -18000, "regularMarketTime": self.ts(2026, 12, 22, 21, 0), "regularMarketPrice": 12.5, "regularMarketDayHigh": 13.0,
+                "regularMarketDayLow": 11.5, "regularMarketVolume": 777}                                                           # 16:00 de Nueva York del 22
+        filas, de = ny.completar_serie(largo, [], meta)
+        self.assertEqual(de, "meta")
+        self.assertEqual(filas[-1], {"date": "2026-12-22", "o": 11, "h": 13.0, "l": 11.0, "c": 12.5, "v": 777.0})                  # apertura = cierre anterior (no se usa en ningún cálculo)
+
+    def test_los_datos_del_papel_con_la_rueda_en_curso_no_se_usan(self):
+        meta = {"gmtoffset": -18000, "regularMarketTime": self.ts(2026, 12, 23, 16, 27), "regularMarketPrice": 12.5, "regularMarketDayHigh": 13.0,
+                "regularMarketDayLow": 11.5, "regularMarketVolume": 777}                                                           # 11:27 de Nueva York: rueda en curso
+        self.assertIsNone(ny.vela_de_meta(meta))
+        self.assertEqual(ny.completar_serie([self.fila("2026-12-22", 11)], [], meta)[1], None)
+        self.assertIsNone(ny.vela_de_meta({"regularMarketTime": self.ts(2026, 12, 22, 21, 0)}))                                     # faltan datos: nada
+
+    def test_get_daily_ohlc_pide_la_serie_larga_y_la_corta_y_las_junta(self):
+        largo = respuesta([(self.ts(2026, 12, 19), 10, 11, 9, 10, 1), (self.ts(2026, 12, 21), 10, 11, 9, 10.5, 1)])
+        corto = respuesta([(self.ts(2026, 12, 21), 10, 11, 9, 10.5, 1), (self.ts(2026, 12, 22), 10.5, 12, 10, 11.5, 2)])
+        def get(url, params=None, **kw):
+            return corto if params["range"] == ny.RANGO_CORTO else largo
+        antes = ny.ESTADISTICA["completadas_corto"]
+        with mock.patch.object(ny._http, "get", side_effect=get):
+            v = ny.get_daily_ohlc("AAA", 1100, corte_ts=int(datetime(2026, 12, 23, tzinfo=AR).timestamp()))         # corrida del 23 con la rueda en curso
+        self.assertEqual([datetime.fromtimestamp(x["t"], AR).date().isoformat() for x in v], ["2026-12-19", "2026-12-21", "2026-12-22"])
+        self.assertEqual(ny.ESTADISTICA["completadas_corto"], antes + 1)
+
+    def test_si_falla_el_pedido_corto_queda_la_serie_larga(self):
+        largo = respuesta([(self.ts(2026, 12, 21), 10, 11, 9, 10.5, 1)])
+        def get(url, params=None, **kw):
+            return mock.Mock(status_code=503) if params["range"] == ny.RANGO_CORTO else largo
+        with mock.patch.object(ny._http, "get", side_effect=get), mock.patch.object(ny.time, "sleep"):
+            v = ny.get_daily_ohlc("AAA", 1100)
+        self.assertEqual(len(v), 1)
+
+
 class LiquidezDeLasLineasD(unittest.TestCase):
     ITEMS = [{"yahoo": "AAA", "nombre": "a", "simbolos": ["AAAD"]}, {"yahoo": "BBD", "nombre": "b", "simbolos": ["BBDCD", "BBDD"]}, {"yahoo": "ZZZ", "nombre": "z", "simbolos": ["ZZZD"]}]
+    MIERCOLES_1327 = datetime(2026, 12, 23, 13, 27, tzinfo=AR)                                         # la corrida manual del 23/12: rueda de BYMA en curso
+    MIERCOLES_1830 = datetime(2026, 12, 23, 18, 30, tzinfo=AR)                                         # rueda de BYMA cerrada
+    HIST = {"AAAD": [{"date": "2026-12-21", "c": 20.0, "v": 4000}, {"date": "2026-12-22", "c": 20.0, "v": 5000}],
+            "BBDCD": [{"date": "2026-12-22", "c": 4.0, "v": 1000}], "BBDD": [{"date": "2026-12-22", "c": 4.0, "v": 30000}]}
+    FOTO = {"AAAD": {"symbol": "AAAD", "c": 20.0, "v": 600}, "BBDCD": {"symbol": "BBDCD", "c": 4.0, "v": 1000}, "BBDD": {"symbol": "BBDD", "c": 4.0, "v": 40000}}
 
-    def test_usa_la_linea_con_mas_monto_y_omite_las_que_no_estan(self):
-        filas = [{"symbol": "AAAD", "c": 20.0, "v": 5000}, {"symbol": "BBDCD", "c": 4.0, "v": 1000}, {"symbol": "BBDD", "c": 4.0, "v": 30000}]
-        with mock.patch.object(ny.fr, "_get", return_value=filas):
-            r = ny.liquidez_cedears(self.ITEMS)
-        self.assertEqual(r["AAA"], {"monto_dia": 100000.0, "volumen_dia": 5000.0, "linea": "AAAD"})
-        self.assertEqual((r["BBD"]["linea"], r["BBD"]["monto_dia"]), ("BBDD", 120000.0))
+    def liquidez(self, ahora, hist=None, foto=None):
+        h = self.HIST if hist is None else hist
+        f = self.FOTO if foto is None else foto
+        with mock.patch.object(ny, "historial_linea_d", lambda s, a, dias=25: h.get(s, [])), mock.patch.object(ny, "_foto_del_dia", lambda: f) as fo:
+            return ny.liquidez_cedears(self.ITEMS, ahora)
+
+    def test_con_la_rueda_en_curso_usa_la_ultima_rueda_cerrada_y_no_la_foto_de_media_rueda(self):
+        r = self.liquidez(self.MIERCOLES_1327)
+        self.assertEqual(r["AAA"], {"monto_dia": 100000.0, "volumen_dia": 5000, "linea": "AAAD", "fecha": "2026-12-22"})                 # la foto de hoy (600 nominales) no cuenta
+        self.assertEqual((r["BBD"]["linea"], r["BBD"]["monto_dia"], r["BBD"]["fecha"]), ("BBDD", 120000.0, "2026-12-22"))              # la línea con más monto
         self.assertNotIn("ZZZ", r)
 
-    def test_si_data912_no_responde_no_se_inventa_liquidez(self):
-        with mock.patch.object(ny.fr, "_get", side_effect=requests.ConnectionError("x")):
-            self.assertEqual(ny.liquidez_cedears(self.ITEMS), {})
-        with mock.patch.object(ny.fr, "_get", return_value={"Error": "x"}):
-            self.assertEqual(ny.liquidez_cedears(self.ITEMS), {})
+    def test_con_la_rueda_cerrada_usa_la_de_hoy_del_historico_o_la_foto_completa(self):
+        hist = dict(self.HIST, AAAD=self.HIST["AAAD"] + [{"date": "2026-12-23", "c": 21.0, "v": 3000}])
+        r = self.liquidez(self.MIERCOLES_1830, hist=hist)
+        self.assertEqual((r["AAA"]["monto_dia"], r["AAA"]["fecha"]), (63000.0, "2026-12-23"))                                           # BYMA ya publicó la de hoy
+        self.assertEqual((r["BBD"]["monto_dia"], r["BBD"]["fecha"]), (160000.0, "2026-12-23"))                                           # todavía no: la foto, que a esta hora está completa
+
+    def test_antes_de_la_apertura_y_el_fin_de_semana_usa_la_rueda_anterior(self):
+        for ahora in (datetime(2026, 12, 23, 9, 0, tzinfo=AR), datetime(2026, 12, 26, 12, 0, tzinfo=AR)):
+            hist = {"AAAD": [{"date": "2026-12-22", "c": 20.0, "v": 5000}, {"date": "2026-12-23", "c": 20.0, "v": 9000}] if ahora.day == 26 else self.HIST["AAAD"]}
+            r = self.liquidez(ahora, hist=hist, foto={})
+            self.assertEqual(r["AAA"]["fecha"], "2026-12-23" if ahora.day == 26 else "2026-12-22", ahora)
+
+    def test_sin_historico_y_con_la_rueda_en_curso_usa_lo_que_midio_la_corrida_anterior(self):
+        guardada = {"ZZZ": {"monto_dia": 30000.0, "volumen_dia": 1500, "linea": "ZZZD", "fecha": "2026-12-22"}, "AAA": {"monto_dia": 1.0, "volumen_dia": 1, "linea": "AAAD", "fecha": "2026-12-22"}}
+        with mock.patch.object(ny, "historial_linea_d", lambda s, a, dias=25: self.HIST.get(s, [])), mock.patch.object(ny, "_foto_del_dia", lambda: {}):
+            r = ny.liquidez_cedears(self.ITEMS, self.MIERCOLES_1327, guardada=guardada)
+            self.assertEqual((r["ZZZ"]["monto_dia"], r["ZZZ"]["fecha"], r["ZZZ"]["de_corrida_anterior"]), (30000.0, "2026-12-22", True))
+            self.assertEqual(r["AAA"]["monto_dia"], 100000.0)                                                                           # con histórico, manda el histórico
+            hoy = {"ZZZ": dict(guardada["ZZZ"], fecha="2026-12-23")}
+            self.assertNotIn("ZZZ", ny.liquidez_cedears(self.ITEMS, self.MIERCOLES_1327, guardada=hoy))                                 # una medición de hoy con la rueda en curso no sirve
+
+    def test_sin_historico_ni_foto_no_se_inventa_liquidez(self):
+        self.assertEqual(self.liquidez(self.MIERCOLES_1327, hist={}), {})
+        self.assertEqual(self.liquidez(self.MIERCOLES_1830, hist={}, foto={}), {})
+
+    def test_el_historico_sale_de_byma_y_si_no_de_data912(self):
+        r = mock.Mock(status_code=200); r.raise_for_status = lambda: None
+        t = int(datetime(2026, 12, 22, tzinfo=AR).timestamp())
+        r.json.return_value = {"s": "ok", "t": [t], "o": [1], "h": [1], "l": [1], "c": [20.0], "v": [5000]}
+        with mock.patch.object(ny._http, "get", return_value=r) as g:
+            self.assertEqual(ny.historial_linea_d("AAAD", self.MIERCOLES_1327), [{"date": "2026-12-22", "c": 20.0, "v": 5000.0}])
+        self.assertEqual(g.call_args.kwargs["params"]["symbol"], "AAAD 24HS")
+        with mock.patch.object(ny._http, "get", side_effect=requests.ConnectionError("x")), mock.patch.object(ny.time, "sleep"), \
+             mock.patch.object(ny.fr, "_get", return_value=[{"date": "2026-12-22", "o": 1, "h": 1, "l": 1, "c": 20.0, "v": 5000}]):
+            self.assertEqual(ny.historial_linea_d("AAAD", self.MIERCOLES_1327), [{"date": "2026-12-22", "c": 20.0, "v": 5000.0}])
+        with mock.patch.object(ny._http, "get", side_effect=requests.ConnectionError("x")), mock.patch.object(ny.time, "sleep"), \
+             mock.patch.object(ny.fr, "_get", return_value={"Error": "x"}):
+            self.assertEqual(ny.historial_linea_d("AAAD", self.MIERCOLES_1327), [])
 
     def test_el_listado_acepta_una_liquidez_propia(self):
         pa = bt.Papel("AAA", "cedear", barras_v(SUAVE[:74], date(2026, 10, 13) - timedelta(days=73)), date(2026, 10, 14))
@@ -218,7 +322,7 @@ class Corrida(unittest.TestCase):
             self.guardados.append((fn, r, etiqueta)); return "archivo.json"
         sp = [(date(2025, 1, 1) + timedelta(days=k), 100.0 + k * 0.1) for k in range(400)] if serie_sp else None
         patches = [mock.patch.object(gd.reloj, "Reloj", lambda: RelojFalso(ahora)), mock.patch.object(gd.ny, "universo", lambda ruta=None: self.items),
-                   mock.patch.object(gd.ny, "get_daily_ohlc", lambda t, d=400, c=None: b.get(t, [])), mock.patch.object(gd.ny, "liquidez_cedears", lambda items: self.liq if liq is None else liq),
+                   mock.patch.object(gd.ny, "get_daily_ohlc", lambda t, d=400, c=None: b.get(t, [])), mock.patch.object(gd.ny, "liquidez_cedears", lambda items, ahora=None, guardada=None: self.liq if liq is None else liq), mock.patch.object(gd, "liquidez_guardada", lambda key, carpeta=None, revisar=6: {}),
                    mock.patch.object(gd.indices, "bajar_yahoo", lambda s: sp), mock.patch.object(gd.generar, "guardar", guardar), mock.patch.object(gd.generar, "derivar", lambda c, m: "k"),
                    mock.patch.object(gd.generar, "cargar_meta", lambda: {}), mock.patch.object(gd, "anotar", lambda t, n="warning": None),
                    mock.patch.object(sys, "argv", ["generar_sanmarino_dolar.py", "--parametros", self.pfile] + args)]
@@ -268,6 +372,19 @@ class Corrida(unittest.TestCase):
         r = self.guardados[0][1]
         self.assertFalse(any(f["operable"] for f in r["lista"] + r["lista2"])); self.assertTrue(any("operable" in x for x in r["avisos"]))
         self.assertTrue(all(f["monto_dia_millones"] is None for f in r["lista2"]))
+
+    def test_la_manual_con_la_rueda_en_curso_y_datos_atrasados_lo_avisa(self):
+        self.correr([], ahora=datetime(2026, 10, 15, 13, 27, tzinfo=AR))                                   # jueves 12:27 en NY: la última cerrada es la del 14, los datos llegan al 13
+        r = self.guardados[0][1]
+        self.assertEqual(r["fecha_datos"], "2026-10-13")
+        self.assertTrue(any("14/10/2026" in x and "13/10/2026" in x and "última rueda cerrada" in x for x in r["avisos"]))
+
+    def test_la_fila_dice_con_que_rueda_se_midio_operable(self):
+        liq = {k: dict(v, fecha="2026-10-13") for k, v in self.liq.items()}
+        self.correr(["--programado"], liq=liq)
+        r = self.guardados[0][1]
+        self.assertEqual(r["lista2"][0]["fecha_liquidez"], "2026-10-13")
+        self.assertTrue(any("rueda del 13/10/2026" in x for x in r["avisos"]))
 
     def test_sin_el_indice_de_referencia_el_informe_sale_igual_y_lo_dice(self):
         self.correr(["--programado"], serie_sp=False)
@@ -348,6 +465,21 @@ class Corrida(unittest.TestCase):
         self.items.extend({"yahoo": f"X{k}", "nombre": f"x{k}", "simbolos": [f"X{k}D"]} for k in range(4))
         self.correr(["--programado"], barras={"AAA": self.barras["AAA"]})
         self.assertEqual(self.guardados[1][2], "SALTEADO"); self.assertIn("1 de 6", self.guardados[1][1]["motivo"])
+
+    def test_el_informe_guarda_la_liquidez_de_todas_las_lineas_para_la_proxima_corrida(self):
+        liq = {k: dict(v, fecha="2026-10-13") for k, v in self.liq.items()}
+        self.correr(["--programado"], liq=liq)
+        r = self.guardados[0][1]
+        self.assertEqual(r["liquidez_lineas_d"]["BBB"], {"monto_dia": 15000.0, "volumen_dia": 900.0, "linea": "BBBD", "fecha": "2026-10-13"})
+        import generar
+        key = generar.derivar("una-clave-de-prueba-bien-larga", {"salt": "AAAAAAAAAAAAAAAAAAAAAA==", "iter": 1000})
+        d = self.dir.name
+        with open(os.path.join(d, "a.json"), "w", encoding="utf-8") as f:
+            json.dump(generar.cifrar(r, key), f)
+        with open(os.path.join(d, "indice.json"), "w", encoding="utf-8") as f:
+            json.dump([{"archivo": "s.json", "funcion": "sanmarinodolar", "etiqueta": "SALTEADO"}, {"archivo": "a.json", "funcion": "sanmarinodolar"}], f)
+        self.assertEqual(gd.liquidez_guardada(key, d), r["liquidez_lineas_d"])
+        self.assertEqual(gd.liquidez_guardada(b"x" * 32, d), {})                                                    # con otra clave no se lee
 
     def test_la_manual_sin_datos_falla_y_con_yahoo_vacio_no_inventa(self):
         with self.assertRaises(SystemExit):
@@ -478,6 +610,10 @@ class Estructura(unittest.TestCase):
         arbol = ast.parse(leer("fuente_ny.py"))
         modulos = {n.names[0].name for n in ast.walk(arbol) if isinstance(n, ast.Import)} | {n.module for n in ast.walk(arbol) if isinstance(n, ast.ImportFrom)}
         self.assertFalse({"conector", "backtest", "config"} & modulos)
+
+    def test_el_historico_de_byma_de_las_lineas_d_es_el_mismo_datafeed_que_el_conector(self):
+        import config
+        self.assertEqual((ny.BYMA_HISTORIA, ny.BYMA_SIMBOLO), (config.UDF_BASE, config.SYMBOL_FMT))
 
     def test_el_guardado_incluye_los_parametros_de_saint_marino_dolar(self):
         self.assertIn("parametros_macd_dolar.json", leer("publicar_cambios.sh"))
