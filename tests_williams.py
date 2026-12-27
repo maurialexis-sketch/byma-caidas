@@ -125,6 +125,16 @@ class Corrida(unittest.TestCase):
         self.assertEqual(r["grupos"]["accion"]["con_datos"], 2); self.assertEqual(r["grupos"]["cedear"]["con_datos"], 2); self.assertEqual(r["grupos"]["cedear_ny"]["con_datos"], 2)
         msft = next(f for f in r["filas"] if f["t"] == "MSFT")
         self.assertEqual(msft["monto_miles_usd"], 45.0); self.assertEqual(msft["nombre"], "Microsoft"); self.assertEqual(msft["lineas_d"], ["MSFTD"])
+        nvda = next(f for f in r["filas"] if f["t"] == "NVDA")
+        self.assertTrue(msft["operable"]); self.assertNotIn("no_operable", msft)                  # US$ 45 mil en la última rueda cerrada >= el piso de Saint Marino Dólar
+        self.assertFalse(nvda["operable"]); self.assertEqual(nvda["no_operable"], "sin_dato")      # sin dato de la línea D no es operable
+        for f in r["filas"]:
+            if f["g"] != "cedear_ny":                                       # velas de prueba con 5.000 M$ por rueda: arriba del piso de 1.000 M
+                self.assertGreater(f["monto5_millones"], 1000); self.assertTrue(f["operable"], f["t"])
+        self.assertEqual(r["liquidez"], gw.pisos_liquidez())
+        self.assertEqual({g: x["operables"] for g, x in r["grupos"].items()}, {"accion": 2, "cedear": 2, "cedear_ny": 1})
+        for g in r["grupos"].values():
+            self.assertIn("doble_pico_operables", g); self.assertIn("piso", g)
         self.assertEqual(r["criterios"]["williams_r"], {"periodo": 14, "sobrecompra": -20, "sobreventa": -80})
         for f in r["filas"]:
             self.assertEqual(f["lectura"], osciladores.lectura(f["wr"], -20, -80))
@@ -473,6 +483,93 @@ class PaginaCorrer(unittest.TestCase):
         txt = json.loads(out)["doble_pico"]
         self.assertEqual(txt, "2,4,-72.5,5,2,3")
         self.assertEqual(gw.con_doble_pico(CP, txt)["doble_pico"], dp)        # lo que manda la página lo entiende el generador
+
+
+class Operables(unittest.TestCase):
+    def test_los_pisos_son_los_guardados_en_las_otras_pantallas(self):
+        import parametros, parametros_macd, parametros_macd_dolar
+        p = gw.pisos_liquidez()
+        self.assertEqual(p["accion"]["piso"], parametros.cargar()["piso_millones"])
+        self.assertEqual(p["cedear"]["piso"], parametros_macd.cargar()["macd_piso_millones"])
+        self.assertEqual(p["cedear_ny"]["piso"], parametros_macd_dolar.cargar()["dolar_piso_miles"])
+
+    def test_marcar(self):
+        pisos = {"accion": {"piso": 1000}, "cedear": {"piso": 1000}, "cedear_ny": {"piso": 20}}
+        f = lambda t, g, fecha="2025-03-07", **k: {"t": t, "g": g, "f": fecha, **k}
+        filas = [f("A", "accion", monto5_millones=1500.0, monto_millones=10.0),       # un día flojo no lo saca: cuenta el promedio de 5 ruedas
+                 f("B", "cedear", monto5_millones=999.9, monto_millones=5000.0),      # un día fuerte no lo mete
+                 f("C", "cedear", monto5_millones=None), f("D", "cedear", fecha="2025-03-06", monto5_millones=5000.0),
+                 f("E", "cedear_ny", monto_miles_usd=20.0), f("F", "cedear_ny", monto_miles_usd=19.9), f("G", "cedear_ny", monto_miles_usd=None)]
+        grupos = {g: {"fecha": "2025-03-07"} for g in pisos}
+        gw.marcar_operables(filas, grupos, pisos)
+        self.assertEqual({x["t"]: (x["operable"], x.get("no_operable")) for x in filas},
+                         {"A": (True, None), "B": (False, "debajo_del_piso"), "C": (False, "sin_dato"), "D": (False, "dato_viejo"),
+                          "E": (True, None), "F": (False, "debajo_del_piso"), "G": (False, "sin_dato")})
+        self.assertEqual({g: x["operables"] for g, x in grupos.items()}, {"accion": 1, "cedear": 0, "cedear_ny": 1})
+
+    def informe(self):
+        f = lambda t, g, wr, lect, op, **k: {"t": t, "g": g, "f": "2025-03-07", "cierre": 10, "wr": wr, "wr_ant": wr, "lectura": lect, "operable": op, **k}
+        dp = {"min1": [6, -95.0, "2025-02-27"], "rebote": [4, -75.0, "2025-03-03"], "min2": [2, -92.0, "2025-03-05"], "cruce": [0, -70.0, "2025-03-07"]}
+        filas = [f("AAA", "cedear", -90.0, "sobreventa", True, monto_millones=1200.0, monto5_millones=1500.0),
+                 f("BBB", "cedear", -91.0, "sobreventa", False, no_operable="debajo_del_piso", monto_millones=0.1, monto5_millones=0.2),
+                 f("CCC", "cedear", -70.0, "neutral", True, monto5_millones=2000.0, doble_pico=dp),
+                 f("DDD", "cedear", -71.0, "neutral", False, no_operable="debajo_del_piso", monto5_millones=3.0, doble_pico=dp)]
+        return {"funcion": "williams", "fecha_datos": "2025-03-07", "generado": "2025-03-07T19:15:00-03:00", "contexto": {"origen": "programada"},
+                "criterios": {"williams_r": {"periodo": 14, "sobrecompra": -20, "sobreventa": -80}, "doble_pico": DP},
+                "grupos": {"cedear": {"nombre": "CEDEARs en pesos", "moneda": "ARS", "fecha": "2025-03-07", "con_datos": 4, "sobreventa": 2, "sobrecompra": 0, "neutral": 2,
+                                      "operables": 2, "piso": {"piso": 1000, "unidad": "M$", "mide": "monto promedio de 5 ruedas", "de": "San Marino"}}},
+                "filas": filas}
+
+    def test_mail_lista_los_operables_y_cuenta_los_demas(self):
+        c = correo.cuerpo(self.informe())
+        self.assertIn("Operable: monto promedio de 5 ruedas de al menos 1000 M$ (el piso de San Marino). Operables: 2 de 4.", c)
+        self.assertIn("SOBREVENTA, operables (1)", c); self.assertIn("No operables (1): BBB (debajo del piso)", c)
+        self.assertIn("DOBLE PICO WILLIAMS (aviso, no señal de compra), operables (1)", c); self.assertIn("No operables (1): DDD (debajo del piso)", c)
+        self.assertIn("prom. 5 ruedas (M$)", c)
+        tabla = c.split("SOBREVENTA, operables (1)")[1].split("No operables")[0]
+        self.assertIn("AAA", tabla); self.assertNotIn("BBB", tabla)
+
+    def test_mail_de_un_informe_anterior_lista_todo(self):
+        r = self.informe()
+        for x in r["filas"]:
+            x.pop("operable"); x.pop("no_operable", None)
+        c = correo.cuerpo(r)
+        self.assertIn("SOBREVENTA (2)", c); self.assertNotIn("No operables", c); self.assertNotIn("Operables:", c)
+
+    def test_pagina_muestra_solo_los_operables(self):
+        node = shutil.which("node") or ("/opt/node22/bin/node" if os.path.exists("/opt/node22/bin/node") else None)
+        if not node:
+            self.skipTest("sin node")
+        js = re.search(r"<script>(.*?)</script>", leer("docs", "index.html"), re.S).group(1)
+        ps = [bt.Papel(t, "cedear", velas_hasta(onda(60, fase=k), date(2025, 3, 7))) for k, t in enumerate(("OPA", "NOPB", "OPC", "NOPD"))]
+        filas = [gw.fila(p, "cedear", CP, {"monto_millones": 1.0, "monto5_millones": m}) for p, m in zip(ps, (1500.0, 0.5, 2000.0, 1.0))]
+        grupos = {"cedear": gw.resumen_grupo(filas, "cedear")}
+        pisos = gw.pisos_liquidez()
+        gw.marcar_operables(filas, grupos, pisos)
+        r = gw.armar(filas, CP, RelojFalso(datetime(2025, 3, 7, 20, 0, tzinfo=AR)), "programada", {"pedidos": 4}, [], {}, grupos)
+        r["liquidez"] = pisos
+        prog = (STUB + js + "\nvar r=" + json.dumps(r) + ";WR_VISTA.zona='todos';pintarWilliams(r,{fecha:'2025-03-07',hora:'19:15'});var a=$('wr-lista').innerHTML,s1=$('wr-stats').innerHTML;"
+                "WR_VISTA.liquidez='todos';wrPintarLista();var b=$('wr-lista').innerHTML;console.log(JSON.stringify([a,b,s1]))")
+        a, b, s1 = json.loads(subprocess.run([node, "-"], input=prog, capture_output=True, text=True, check=True).stdout)
+        for t in ("OPA", "OPC"):
+            self.assertIn(">" + t + "<", a); self.assertIn(">" + t + "<", b)
+        for t in ("NOPB", "NOPD"):
+            self.assertNotIn(">" + t + "<", a); self.assertIn(">" + t + "<", b)
+        self.assertIn("no operables ocultos", a); self.assertIn("no operables (ocultos)", s1); self.assertIn("no operable · debajo del piso", b)
+
+
+STUB = r"""
+var EL={};
+function el(id){if(!EL[id]){var v="",m=(EL.out&&EL.out.innerHTML||"").match(new RegExp('id="'+id+'"[^>]*value="([^"]*)"'));if(m)v=m[1];
+  EL[id]={id:id,innerHTML:"",textContent:"",hidden:false,value:v,href:"",style:{},classList:{add:function(){},remove:function(){},toggle:function(){}},addEventListener:function(){},setAttribute:function(){},querySelectorAll:function(){return []}}}return EL[id]}
+global.document={getElementById:el,createElement:function(){var o={_t:""};Object.defineProperty(o,"textContent",{set:function(t){o._t=t},get:function(){return o._t}});
+  Object.defineProperty(o,"innerHTML",{get:function(){return o._t.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")}});return o},
+  querySelectorAll:function(){return []},querySelector:function(){return null},addEventListener:function(){},body:{classList:{add:function(){},remove:function(){},toggle:function(){}}}};
+global.window=global;global.navigator={};global.location={hash:"",search:"",href:""};
+var LS={};global.localStorage={getItem:function(k){return k in LS?LS[k]:null},setItem:function(k,v){LS[k]=String(v)},removeItem:function(k){delete LS[k]}};
+global.fetch=function(){return new Promise(function(){})};global.addEventListener=function(){};global.matchMedia=function(){return {matches:false,addEventListener:function(){}}};
+global.history={replaceState:function(){}};
+"""
 
 
 if __name__ == "__main__":
