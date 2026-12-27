@@ -11,7 +11,7 @@ Publica el resultado CIFRADO en docs/data (funcion = «sanmarinodolar»). No es 
     python generar_sanmarino_dolar.py --cache c.json       guarda/usa el histórico bajado (desarrollo local)
     python generar_sanmarino_dolar.py --solo-claro r.json  escribe el resultado SIN cifrar y no publica (desarrollo local)
 """
-import argparse, json, os, sys, time
+import argparse, collections, json, os, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
@@ -24,7 +24,8 @@ import correo, generar, generar_backtest as gb, generar_informe as gi, indices, 
 FUNCION = "sanmarinodolar"
 AVISO = "Filtro objetivo para decidir mirando el gráfico. No es una recomendación de compra."
 NOTA = ("Las señales salen del gráfico de la bolsa de Nueva York (Yahoo Finance, en dólares) del activo que respalda cada CEDEAR, no del precio del CEDEAR en BYMA: no incluyen el efecto del tipo de cambio ni del ratio. "
-        "«Operable» se mide sobre la línea en dólares (D) del CEDEAR en BYMA, con lo operado en el día. Es una señal de aviso, no una predicción: el cruce puede no ocurrir.")
+        "«Operable» se mide sobre la línea en dólares (D) del CEDEAR en BYMA, con lo operado en la última rueda cerrada (nunca con una rueda en curso). "
+        "Es una señal de aviso, no una predicción: el cruce puede no ocurrir.")
 WORKERS = 4
 MIN_RESPUESTAS = 0.5          # corrida programada: si Yahoo devolvió datos para menos de esta fracción de los tickers, se saltea
 
@@ -81,6 +82,26 @@ def rueda_ya_publicada(esperada, key, carpeta=None, revisar=6):
         if fecha and date.fromisoformat(fecha) >= esperada:
             return True
     return False
+
+
+def liquidez_guardada(key, carpeta=None, revisar=6):
+    """La liquidez de las líneas D (rueda cerrada) que guardó el informe más reciente de Saint Marino Dólar que la tenga, descifrado con la clave de la corrida; {} si no hay.
+    Sirve para una corrida con la rueda de BYMA en curso cuando el histórico de una línea D no responde."""
+    carpeta = carpeta or generar.DATOS
+    ruta = os.path.join(carpeta, "indice.json")
+    if not os.path.exists(ruta):
+        return {}
+    with open(ruta, encoding="utf-8") as f:
+        indice = json.load(f)
+    for e in [e for e in indice if e.get("funcion") == FUNCION and not e.get("etiqueta")][:revisar]:
+        try:
+            with open(os.path.join(carpeta, e["archivo"]), encoding="utf-8") as f:
+                liq = generar.descifrar(json.load(f), key).get("liquidez_lineas_d")
+        except Exception:
+            continue
+        if liq:
+            return liq
+    return {}
 
 
 def aviso_de_atraso(ahora_ny):
@@ -211,7 +232,10 @@ def main():
     items = ny.universo(a.universo)
     gb.log(f"Universo: {len(items)} CEDEARs en dólares ({sum(len(e['simbolos']) for e in items)} líneas D) → gráficos de Nueva York.")
     barras, fallidos = bajar_historico(items, a.cache)
-    avisos, datos = [], {"fuente": ny.NOMBRE}
+    if any(ny.ESTADISTICA.values()):
+        gb.log(f"Serie de Yahoo completada hasta la última rueda cerrada: {ny.ESTADISTICA['completadas_corto']} papeles con el pedido corto, "
+               f"{ny.ESTADISTICA['completadas_meta']} con los datos del papel; {ny.ESTADISTICA['serie_vieja']} pedidos con la serie larga vieja (cuentan como sin respuesta).")
+    avisos, datos = [], {"fuente": ny.NOMBRE, "series_completadas": dict(ny.ESTADISTICA)}
     if repaso:
         avisos.append(f"Segunda pasada de la mañana ({ahora_ny:%d/%m/%Y %H:%M}, hora de Nueva York): la rueda del {ny.rueda_esperada_ny(ahora_ny):%d/%m/%Y} todavía no tenía informe "
                       "(la corrida de la noche no la encontró en Yahoo o no llegó a correr).")
@@ -220,6 +244,8 @@ def main():
     papeles = [bt.Papel(t, "cedear", b, corte) for t, b in barras.items()]
     papeles = [p for p in papeles if p.f]
     ref = gi.fecha_de_referencia(papeles)
+    por_fecha = collections.Counter(str(p.f[-1]) for p in papeles)
+    gb.log("Última vela por papel: " + ", ".join(f"{d}: {n}" for d, n in sorted(por_fecha.items())[-4:]) + ".")      # solo cantidades, sin tickers
     if ref is None:
         if repaso:
             gb.log("Segunda pasada: Yahoo Finance no devolvió datos de precios. No se publica nada en la segunda pasada.")
@@ -238,8 +264,10 @@ def main():
             return
         if motivo:
             return publicar_salteo(motivo, rel, ref, datos)
-    elif sesion_incompleta(ahora_ny, ref, a.hoy):
-        avisos.append(f"Los datos llegan hasta la rueda del {ref:%d/%m/%Y}. Si hoy hubo rueda en Nueva York, Yahoo todavía no la publicó y el informe se refiere a la rueda anterior.")
+    elif datos_atrasados(ahora_ny, ref, a.hoy):
+        esperada = ny.rueda_esperada_ny(ahora_ny)
+        avisos.append(f"Los datos llegan hasta la rueda del {ref:%d/%m/%Y}, pero la última rueda cerrada de Nueva York es la del {esperada:%d/%m/%Y}: Yahoo todavía no la publicó "
+                      "(o ese día fue feriado) y el informe se refiere a una rueda anterior.")
 
     try:                                                              # la vara (S&P 500 en dólares) es contexto: si Yahoo no responde, el informe sale igual y lo dice
         serie = indices.bajar_yahoo(indices.YAHOO_SIMBOLO["sp500_usd"])
@@ -250,9 +278,18 @@ def main():
         vara = {}
         avisos.append(f"No se pudo obtener el índice de referencia ({type(ex).__name__}): el informe sale sin la vara.")
 
-    liq = ny.liquidez_cedears(items)
+    guardada = {} if a.solo_claro else liquidez_guardada(generar.derivar(contrasena, generar.cargar_meta()))
+    liq = ny.liquidez_cedears(items, ahora, guardada=guardada)
     if not liq:
-        avisos.append("No se pudo consultar lo operado hoy en las líneas en dólares de BYMA: ningún papel se marca «operable» (todos quedan «solo señal»).")
+        avisos.append("No se pudo consultar lo operado en la última rueda cerrada de las líneas en dólares de BYMA: ningún papel se marca «operable» (todos quedan «solo señal»).")
+    else:
+        fechas = collections.Counter(l.get("fecha") for l in liq.values() if l.get("fecha"))
+        f_liq = max(fechas, key=lambda d: (fechas[d], d)) if fechas else None
+        if f_liq:
+            avisos.append(f"«Operable» se midió con lo operado en BYMA en la rueda del {date.fromisoformat(f_liq):%d/%m/%Y} (la última cerrada)"
+                          + (f"; {sum(n for d, n in fechas.items() if d != f_liq)} papeles con otra rueda (la última en que operaron)" if len(fechas) > 1 else "") + ".")
+        gb.log(f"Liquidez de las líneas D: {len(liq)} de {len(items)} con dato de la rueda cerrada ({', '.join(f'{d}: {n}' for d, n in sorted(fechas.items())[-3:])}; "
+               f"{sum(1 for l in liq.values() if l.get('de_corrida_anterior'))} tomados de la corrida anterior).")
     piso_usd = params["piso_millones"] * 1e6
     nombre = {e["yahoo"]: e["nombre"] for e in items}
     linea = {e["yahoo"]: e["simbolos"] for e in items}
@@ -262,7 +299,8 @@ def main():
         extra = {"nombre": nombre.get(pa.ticker), "lineas_d": linea.get(pa.ticker, [])}
         if not l:
             return {"monto_dia": None, "volumen_dia": None, "operable": False, "extra": {**extra, "sin_dato_liquidez": True}}
-        return {"monto_dia": l["monto_dia"], "volumen_dia": l["volumen_dia"], "operable": l["monto_dia"] >= piso_usd, "extra": {**extra, "linea_d": l["linea"]}}
+        return {"monto_dia": l["monto_dia"], "volumen_dia": l["volumen_dia"], "operable": l["monto_dia"] >= piso_usd,
+                "extra": {**extra, "linea_d": l["linea"], "fecha_liquidez": l.get("fecha")}}
 
     datos_sectores = sectores.cargar()
     etiquetar = lambda t: nombre.get(t, t)
@@ -281,6 +319,7 @@ def main():
     e3 = res3["embudo"]
     gb.log(f"Saint Marino Dólar, listado 3 (en curso): {e3['arriba']} con el MACD sobre la señal, {res3['resumen']['total']} con el cruce a la vista ({res3['resumen']['operables']} operables, {res3['resumen']['en_listado2']} también en el listado 2).")
     out = armar(res, res2, res3, vara, ref, universo, rel, avisos, datos, valores, origen, textos_cambios)
+    out["liquidez_lineas_d"] = {t: {k: l[k] for k in ("monto_dia", "volumen_dia", "linea", "fecha") if k in l} for t, l in liq.items()}     # cifrado con el informe: la próxima corrida la puede usar
 
     if a.solo_claro:
         with open(a.solo_claro, "w", encoding="utf-8") as f:
@@ -297,9 +336,10 @@ def main():
           + ("" if out["lista"] else f". {out['mensaje']}"))
 
 
-def sesion_incompleta(ahora_ny, ref, hoy_fijado):
-    """Corrida manual: ¿la rueda de Nueva York de hoy ya terminó pero los datos llegan hasta una fecha anterior?"""
-    return (not hoy_fijado) and ny.sesion_cerrada_ny(ahora_ny) and ref < ahora_ny.date()
+def datos_atrasados(ahora_ny, ref, hoy_fijado):
+    """Corrida manual: ¿los datos llegan hasta una fecha anterior a la última rueda cerrada de Nueva York? (con la rueda de hoy en curso, la última cerrada es la de ayer:
+    antes solo se avisaba después del cierre y el 23/12/2026 a las 11:27 salió sin aviso un informe con la rueda del 21)."""
+    return (not hoy_fijado) and ref < ny.rueda_esperada_ny(ahora_ny)
 
 
 if __name__ == "__main__":

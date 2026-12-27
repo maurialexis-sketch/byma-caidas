@@ -97,7 +97,7 @@ def _cuerpo_candidatos(out):
 
 def _cuerpo_macd(out):
     usd = out.get("funcion") == "sanmarinodolar"
-    monto = "operado hoy (miles US$)" if usd else "operado hoy (M$)"
+    monto = "operado última rueda cerrada (miles US$)" if usd else "operado hoy (M$)"
     m = (lambda f: None if f.get("monto_dia_millones") is None else f["monto_dia_millones"] * 1000) if usd else (lambda f: f.get("monto_dia_millones"))
     base = [("papel", lambda f: f["ticker"]), ("precio", lambda f: f.get("precio")), ("histograma % precio", lambda f: f.get("hist_pct"))]
     fin = _cols_osc(_osc) + [("vortex alcista", lambda f: f.get("vortex_alcista")), ("operable", lambda f: f.get("operable")), (monto, m), ("empresa", lambda f: f.get("empresa"))]
@@ -157,7 +157,7 @@ def _cuerpo_williams(out):
     filas = out.get("filas") or []
     for g, x in (out.get("grupos") or {}).items():
         usd = x.get("moneda") == "USD"
-        monto = ("operado hoy línea D (miles US$)", lambda f: f.get("monto_miles_usd")) if usd else ("operado última rueda (M$)", lambda f: f.get("monto_millones"))
+        monto = ("operado última rueda línea D (miles US$)", lambda f: f.get("monto_miles_usd")) if usd else ("operado última rueda (M$)", lambda f: f.get("monto_millones"))
         col = [("papel", lambda f: f["t"]), ("%R hoy", lambda f: f.get("wr")), ("%R ayer", lambda f: f.get("wr_ant")), ("cierre", lambda f: f.get("cierre")),
                ("rueda", lambda f: f.get("f")), monto] + ([("empresa", lambda f: f.get("nombre"))] if usd else [])
         propias = [f for f in filas if f.get("g") == g]
