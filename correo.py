@@ -158,20 +158,48 @@ def _cuerpo_williams(out):
     for g, x in (out.get("grupos") or {}).items():
         usd = x.get("moneda") == "USD"
         monto = ("operado última rueda línea D (miles US$)", lambda f: f.get("monto_miles_usd")) if usd else ("operado última rueda (M$)", lambda f: f.get("monto_millones"))
+        m5 = [] if usd or not any("monto5_millones" in f for f in filas) else [("prom. 5 ruedas (M$)", lambda f: f.get("monto5_millones"))]
         col = [("papel", lambda f: f["t"]), ("%R hoy", lambda f: f.get("wr")), ("%R ayer", lambda f: f.get("wr_ant")), ("cierre", lambda f: f.get("cierre")),
-               ("rueda", lambda f: f.get("f")), monto] + ([("empresa", lambda f: f.get("nombre"))] if usd else [])
+               ("rueda", lambda f: f.get("f")), monto] + m5 + ([("empresa", lambda f: f.get("nombre"))] if usd else [])
         propias = [f for f in filas if f.get("g") == g]
         lineas.append(f"== {x.get('nombre', g)}: {x.get('con_datos', 0)} papeles, rueda del {x.get('fecha') or '-'}{' (ATRASADA)' if x.get('atrasada') else ''} "
                       f"({x.get('sobreventa', 0)} en sobreventa, {x.get('sobrecompra', 0)} en sobrecompra, {x.get('neutral', 0)} neutrales)")
         lineas += _conteo_williams(x) + [""]
-        lineas += _tabla("SOBREVENTA", col, sorted([f for f in propias if f.get("lectura") == "sobreventa"], key=lambda f: f["wr"]), None)
-        lineas += _tabla("SOBRECOMPRA", col, sorted([f for f in propias if f.get("lectura") == "sobrecompra"], key=lambda f: -f["wr"]), None)
+        con_marca = any("operable" in f for f in propias)                # informes anteriores no traen la marca: se listan todos, como antes
+        if con_marca:
+            lineas.append(_piso_txt(x) + f" Operables: {x.get('operables', sum(1 for f in propias if f.get('operable')))} de {len(propias)}. "
+                          "Las listas de abajo muestran solo los operables; los demás van contados al pie de cada una.")
+            lineas.append("")
+        lineas += _tabla_op("SOBREVENTA", col, sorted([f for f in propias if f.get("lectura") == "sobreventa"], key=lambda f: f["wr"]), con_marca)
+        lineas += _tabla_op("SOBRECOMPRA", col, sorted([f for f in propias if f.get("lectura") == "sobrecompra"], key=lambda f: -f["wr"]), con_marca)
         if "doble_pico" in ((out.get("criterios") or {})):                # informes anteriores no traen el segundo listado
             pico = lambda z: (lambda f: _punto_dp(f["doble_pico"][z]))
             col_dp = [("papel", lambda f: f["t"]), ("1er mínimo", pico("min1")), ("rebote", pico("rebote")), ("2do mínimo", pico("min2")), ("cruce", pico("cruce")),
-                      ("%R hoy", lambda f: f.get("wr")), monto] + ([("empresa", lambda f: f.get("nombre"))] if usd else [])
-            lineas += _tabla("DOBLE PICO WILLIAMS (aviso, no señal de compra)", col_dp,
-                             sorted([f for f in propias if f.get("doble_pico")], key=lambda f: (f["doble_pico"]["cruce"][0], f["t"])), None)
+                      ("%R hoy", lambda f: f.get("wr")), monto] + m5 + ([("empresa", lambda f: f.get("nombre"))] if usd else [])
+            lineas += _tabla_op("DOBLE PICO WILLIAMS (aviso, no señal de compra)", col_dp,
+                                sorted([f for f in propias if f.get("doble_pico")], key=lambda f: (f["doble_pico"]["cruce"][0], f["t"])), con_marca)
+    return lineas
+
+
+NO_OPERABLE = {"debajo_del_piso": "debajo del piso", "sin_dato": "sin dato de monto", "dato_viejo": "no cotizó en la última rueda"}
+
+
+def _piso_txt(x):
+    """«Operable: monto promedio de 5 ruedas de al menos 1.000 M$ (el piso de San Marino).»"""
+    p = x.get("piso") or {}
+    if not p:
+        return "Operable: según el piso de liquidez guardado."
+    return f"Operable: {p.get('mide')} de al menos {_n(p.get('piso'))} {p.get('unidad')} (el piso de {p.get('de')})."
+
+
+def _tabla_op(titulo, columnas, filas, con_marca):
+    """WILLIAMS: la tabla con los papeles operables y, al pie, cuántos no lo son y cuáles (no se ocultan del todo: se cuentan y se nombran). Sin la marca (informe anterior), la tabla de siempre."""
+    if not con_marca:
+        return _tabla(titulo, columnas, filas, None)
+    op, no = [f for f in filas if f.get("operable")], [f for f in filas if not f.get("operable")]
+    lineas = _tabla(f"{titulo}, operables", columnas, op, "Ninguno operable.")
+    if no:
+        lineas[-1:] = [f"No operables ({len(no)}): " + ", ".join(f"{f['t']} ({NO_OPERABLE.get(f.get('no_operable'), 'no operable')})" for f in no), ""]
     return lineas
 
 

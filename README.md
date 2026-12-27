@@ -405,7 +405,16 @@ drawdown −68,5%, 13 días de duración media. **Sin costos habría dado +0,4%*
 - **Corridas**: a demanda con «Correr ahora», que corre **con el período y los límites que estén cargados en la página** (entradas `periodo`, `sobrecompra`, `sobreventa` del workflow;
   vacías = las de fábrica; no se guardan), y automática de lunes a viernes a las 22:15 UTC (19:15 en Argentina), con BYMA y Nueva York cerrados, más una segunda pasada a las 08:30
   por si a la noche Yahoo no tenía la rueda. Si ningún grupo tiene la rueda que corresponde (feriado) o Yahoo no devuelve datos, **saltea y lo avisa**. Si un grupo está al día y otro no, publica con un aviso.
-- Copia en claro por mail (asunto «Caídas BYMA | Williams | AAAA-MM-DD»): los papeles en sobreventa y sobrecompra de cada grupo, con los valores de la corrida, y el listado «Doble pico Williams». El adjunto va sin las series de precios.
+- Copia en claro por mail (asunto «Caídas BYMA | Williams | AAAA-MM-DD»): los papeles **operables** en sobreventa y sobrecompra de cada grupo, con los valores de la corrida, y el listado «Doble pico Williams» operable; los no operables van contados y nombrados al pie de cada lista, con el motivo. El adjunto va sin las series de precios.
+- **Solo lo operable** (pedido del 27/12/2026): el 26/12 el mail traía 16 Doble pico en CEDEARs en pesos, casi todos con volumen mínimo, y 14 en dólares con lo operado en 0
+  (esa corrida fue antes de que se fusionara el PR 13, que pasó a medir la última rueda cerrada). Desde ahora cada fila trae `operable` y, si no lo es, `no_operable`
+  («debajo_del_piso», «sin_dato» o «dato_viejo»: no cotizó en la última rueda). **No hay pisos nuevos**: se usan los guardados en las otras pantallas (`generar_williams.pisos_liquidez`):
+  - acciones en pesos: el piso de CANDIDATOS (`parametros.json` → `piso_millones`), sobre el **monto promedio de 5 ruedas** (`monto5_millones` en la fila);
+  - CEDEARs en pesos: el de SAN MARINO (`parametros_macd.json` → `macd_piso_millones`), con la misma medida;
+  - CEDEARs en dólares: el de SAINT MARINO DÓLAR (`parametros_macd_dolar.json` → `dolar_piso_miles`, US$ 20 mil), sobre lo operado en la **última rueda cerrada** de la línea D en BYMA (`fuente_ny.liquidez_cedears`, la misma función de esa pantalla; la fila trae `fecha_liquidez` y el informe avisa qué fecha usó).
+  El informe guarda los pisos en `liquidez`, y cada grupo trae `operables`, `piso` y `doble_pico_operables`. Como en SAN MARINO, **se marca, no se baja el filtro**: la página muestra de fábrica
+  **solo los operables** (selector «Liquidez»: «Solo operables» o «Todos (operables primero)», con «no operable · motivo» en cada fila) y dice cuántos quedaron ocultos. Si en una lista no queda ninguno operable, lo dice.
+  Los informes anteriores no traen la marca: la página y el mail muestran todo, como antes, y lo avisan.
 - **Segundo listado: «◆ Doble pico Williams»** (pedido del 22/12/2026; la figura 2 que propuso el socio). Es un **aviso para mirar el gráfico, no una señal de compra**. Sobre la serie del %R
   de las últimas 16 ruedas, con el período y la sobreventa de la pantalla, un papel entra si (`generar_williams.doble_pico`, la página repite la misma cuenta en `wrDoblePico` y una prueba compara las dos):
   - hay **dos mínimos debajo de la sobreventa** (−80 de fábrica) separados por **2 a 5 ruedas**;

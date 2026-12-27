@@ -29,6 +29,7 @@ from datetime import date, datetime, timedelta
 import backtest as bt
 import conector
 import correo, fuente_ny as ny, fuente_respaldo as fr, generar, generar_backtest as gb, generar_informe as gi, osciladores, reloj
+import parametros, parametros_macd, parametros_macd_dolar
 
 FUNCION = "williams"
 DIAS = 95                     # días corridos de histórico que se piden a Yahoo (~60 ruedas): alcanza para las ruedas que guarda el informe
@@ -126,6 +127,36 @@ def con_limites(cp, periodo=None, sobrecompra=None, sobreventa=None):
         raise ValueError(f"La sobreventa ({sv}) tiene que ser más baja que la sobrecompra ({sc}).")
     elegidos = {"periodo": p, "sobrecompra": sc, "sobreventa": sv}
     return {**cp, **elegidos, "limites": "fabrica" if elegidos == cp["fabrica"] and cp.get("doble_pico") == cp.get("doble_pico_fabrica") else "elegidos"}
+
+
+def pisos_liquidez():
+    """Pisos para marcar «operable», los MISMOS que la persona tiene guardados en las otras pantallas (no hay cifras propias de Williams):
+      accion     piso de liquidez de CANDIDATOS (parametros.json → piso_millones): monto promedio de 5 ruedas, en millones de $
+      cedear     piso de SAN MARINO (parametros_macd.json → macd_piso_millones): monto promedio de 5 ruedas, en millones de $
+      cedear_ny  piso de SAINT MARINO DÓLAR (parametros_macd_dolar.json → dolar_piso_miles): US$ operados en la última rueda CERRADA de la línea D, en miles."""
+    return {"accion": {"piso": parametros.cargar()["piso_millones"], "unidad": "M$", "mide": "monto promedio de 5 ruedas", "de": "Candidatos"},
+            "cedear": {"piso": parametros_macd.cargar()["macd_piso_millones"], "unidad": "M$", "mide": "monto promedio de 5 ruedas", "de": "San Marino"},
+            "cedear_ny": {"piso": parametros_macd_dolar.cargar()["dolar_piso_miles"], "unidad": "mil US$", "mide": "operado en la última rueda cerrada de la línea D en BYMA",
+                          "de": "Saint Marino Dólar"}}
+
+
+def marcar_operables(filas, grupos, pisos):
+    """Pone en cada fila 'operable' (True/False) y, si no lo es, 'no_operable' con el motivo: 'sin_dato' (no hay monto), 'debajo_del_piso' o 'dato_viejo' (el papel no cotizó en la
+    rueda de su grupo: su monto es de otro día). No saca filas: la página y el mail muestran los operables y cuentan aparte los que no lo son (como SAN MARINO, sin bajar el piso)."""
+    for f in filas:
+        g, piso = f["g"], pisos[f["g"]]["piso"]
+        monto = f.get("monto_miles_usd") if g == "cedear_ny" else f.get("monto5_millones")
+        ref = (grupos.get(g) or {}).get("fecha")
+        motivo = ("sin_dato" if monto is None else "dato_viejo" if ref and f["f"] != ref else "debajo_del_piso" if monto < piso else None)
+        f["operable"] = motivo is None
+        f.pop("no_operable", None)
+        if motivo:
+            f["no_operable"] = motivo
+    for g, x in grupos.items():
+        propias = [f for f in filas if f["g"] == g]
+        x["operables"] = sum(1 for f in propias if f.get("operable"))
+        x["piso"] = dict(pisos[g])
+    return filas
 
 
 def sig(x, d=DECIMALES):
@@ -304,7 +335,8 @@ def armar(filas, cp, rel, origen, universo, avisos, datos, grupos=None):
     filas, cal = compactar_fechas(filas)
     for g, fs in cal.items():
         if g in grupos:
-            grupos[g] = {**grupos[g], "fechas": fs, "doble_pico": sum(1 for f in filas if f["g"] == g and f.get("doble_pico"))}
+            grupos[g] = {**grupos[g], "fechas": fs, "doble_pico": sum(1 for f in filas if f["g"] == g and f.get("doble_pico")),
+                         "doble_pico_operables": sum(1 for f in filas if f["g"] == g and f.get("doble_pico") and f.get("operable"))}
     fechas = [g["fecha"] for g in grupos.values() if g["fecha"]]
     filas = sorted(filas, key=lambda f: (f["wr"] is None, f["wr"] if f["wr"] is not None else 0, f["g"], f["t"]))
     return {"funcion": FUNCION, "generado": rel.ahora().isoformat(timespec="seconds"), "fecha_datos": max(fechas) if fechas else None, "aviso": AVISO, "nota": NOTA,
@@ -424,9 +456,11 @@ def main():
         p = bt.Papel(t, "cedear" if g != "accion" else "accion", b, corte[g])
         if g == "cedear_ny":
             l = liq.get(t)
-            extra = {"nombre": nombre.get(t), "lineas_d": lineas.get(t, []), "monto_miles_usd": None if not l else round(l["monto_dia"] / 1000, 1)}
+            extra = {"nombre": nombre.get(t), "lineas_d": lineas.get(t, []), "monto_miles_usd": None if not l else round(l["monto_dia"] / 1000, 1),
+                     "fecha_liquidez": None if not l else l.get("fecha")}
         else:
-            extra = {"monto_millones": round(p.monto[-1] / 1e6, 1) if p.monto else None}
+            extra = {"monto_millones": round(p.monto[-1] / 1e6, 1) if p.monto else None,
+                     "monto5_millones": round(p.monto5[-1] / 1e6, 1) if p.monto5 and len(p.monto) >= bt.PARAMS["ruedas_liquidez"] else None}
         f = fila(p, g, cp, extra)
         if f:
             filas.append(f)
@@ -436,6 +470,13 @@ def main():
         avisos.append("No se pudo consultar lo operado hoy en las líneas en dólares de BYMA: los CEDEARs en dólares salen sin monto.")
     sin_datos += [(g, t) for (g, t) in pedidos if (g, t) not in barras and (g, t) not in fallidos]     # Yahoo no tiene el papel
     grupos = resumenes(filas, pedidos, fallidos, sin_datos, esp)
+    pisos = pisos_liquidez()
+    marcar_operables(filas, grupos, pisos)
+    if liq:
+        fechas_liq = sorted({f["fecha_liquidez"] for f in filas if f.get("fecha_liquidez")})
+        if fechas_liq:
+            avisos.append("CEDEARs en dólares: «operable» se midió con lo operado en la línea D de BYMA en la última rueda cerrada ("
+                          + ", ".join(f"{date.fromisoformat(d):%d/%m/%Y}" for d in fechas_liq[-2:]) + "), nunca con la rueda en curso.")
     universo = {"pedidos": len(pedidos), "con_datos": len(filas), "sin_respuesta": [t for _, t in fallidos], "sin_datos_en_yahoo": sorted(t for _, t in sin_datos)}
     for g, x in grupos.items():
         if x["fecha"] and esp.get(g) and date.fromisoformat(x["fecha"]) < esp[g]:
@@ -462,6 +503,7 @@ def main():
             avisos.append("Segunda pasada de la mañana: la corrida de la noche no encontró en Yahoo la rueda del día (o no llegó a correr).")
 
     out = armar(filas, cp, rel, origen, universo, avisos, datos, grupos)
+    out["liquidez"] = pisos
     if a.solo_claro:
         with open(a.solo_claro, "w", encoding="utf-8") as f:
             json.dump(out, f, ensure_ascii=False, indent=1)
