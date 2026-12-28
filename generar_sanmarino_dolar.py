@@ -5,7 +5,7 @@ Publica el resultado CIFRADO en docs/data (funcion = «sanmarinodolar»). No es 
 
     python generar_sanmarino_dolar.py                      CLAVE_ACCESO en el entorno (en GitHub: un "secret")
     python generar_sanmarino_dolar.py --programado         corrida automática: si Nueva York no tuvo rueda o faltan datos, saltea y avisa (no falla)
-    python generar_sanmarino_dolar.py --programado --repaso  segunda pasada de la mañana: publica la rueda anterior SOLO si todavía no tiene informe (si ya lo tiene, o Yahoo
+    python generar_sanmarino_dolar.py --programado --repaso  pasada de madrugada (Repaso de madrugada): publica la rueda anterior SOLO si todavía no tiene informe (si ya lo tiene, o Yahoo
                                                            sigue sin la rueda, no hace nada: ni informe, ni salteo, ni mail)
     python generar_sanmarino_dolar.py --dist 0,8 --dias 3  cambia parámetros (quedan guardados en parametros_macd_dolar.json)
     python generar_sanmarino_dolar.py --cache c.json       guarda/usa el histórico bajado (desarrollo local)
@@ -64,24 +64,8 @@ def motivo_de_salteo(ahora_ny, ref, n_items, n_con_datos):
 
 
 def rueda_ya_publicada(esperada, key, carpeta=None, revisar=6):
-    """Segunda pasada: ¿alguno de los últimos informes de Saint Marino Dólar (no los salteos) ya es de la rueda 'esperada' o de una posterior? Se mira la fecha de los datos dentro del
-    informe (descifrado con la misma clave de la corrida), no la fecha del archivo: una corrida de la noche puede haber salido con la rueda anterior porque Yahoo no tenía la del día."""
-    carpeta = carpeta or generar.DATOS
-    ruta = os.path.join(carpeta, "indice.json")
-    if not os.path.exists(ruta):
-        return False
-    with open(ruta, encoding="utf-8") as f:
-        indice = json.load(f)
-    propios = [e for e in indice if e.get("funcion") == FUNCION and not e.get("etiqueta")][:revisar]          # el índice está de más nuevo a más viejo
-    for e in propios:
-        try:
-            with open(os.path.join(carpeta, e["archivo"]), encoding="utf-8") as f:
-                fecha = generar.descifrar(json.load(f), key).get("fecha_datos")
-        except Exception:
-            continue                                                                                          # uno que no se puede leer no cuenta como publicado
-        if fecha and date.fromisoformat(fecha) >= esperada:
-            return True
-    return False
+    """¿Alguno de los últimos informes programados de Saint Marino Dólar (no los salteos) ya es de la rueda 'esperada' o de una posterior? Ver generar.rueda_ya_publicada."""
+    return generar.rueda_ya_publicada(FUNCION, esperada, key, carpeta, revisar)
 
 
 def liquidez_guardada(key, carpeta=None, revisar=6):
@@ -173,7 +157,7 @@ def main():
     ap.add_argument("--solo-claro", metavar="ARCHIVO", help="escribe el resultado sin cifrar y no publica (desarrollo local)")
     ap.add_argument("--hoy", metavar="AAAA-MM-DD", help="solo desarrollo: fija la fecha de corte (se descartan las velas desde ese día)")
     ap.add_argument("--programado", action="store_true", help="corrida automática: si Nueva York no tuvo rueda o faltan datos, la saltea y lo avisa (no falla)")
-    ap.add_argument("--repaso", action="store_true", help="con --programado: segunda pasada de la mañana; publica la rueda anterior solo si todavía no tiene informe, si no, no hace nada")
+    ap.add_argument("--repaso", action="store_true", help="con --programado: pasada de madrugada; publica la rueda anterior solo si todavía no tiene informe, si no, no hace nada")
     ap.add_argument("--parametros", default=pd.ARCHIVO, help="archivo donde quedan guardados los parámetros editables")
     ap.add_argument("--universo", default=None, help="solo desarrollo: otro archivo de universo")
     for c, ayuda in (("rapido", "período de la EMA rápida"), ("lento", "período de la EMA lenta"), ("senal", "período de la señal"), ("dias", "ruedas con el histograma subiendo"),
@@ -223,10 +207,10 @@ def main():
     corte = date.fromisoformat(a.hoy) if a.hoy else ny.corte_de_datos_ny(ahora_ny)
     gb.log(f"Hora de mercado: {ahora.isoformat(timespec='seconds')} — {rel.fuente} (Nueva York: {ahora_ny:%d/%m/%Y %H:%M}). Se usan velas anteriores al {corte}.")
     repaso = a.programado and a.repaso
-    if repaso:
+    if a.programado:                                                  # la de la tarde y la de madrugada: una rueda que ya tiene lista no se vuelve a publicar ni a mandar
         esperada = ny.rueda_esperada_ny(ahora_ny)
         if not a.solo_claro and rueda_ya_publicada(esperada, generar.derivar(contrasena, generar.cargar_meta())):
-            gb.log(f"Segunda pasada: la rueda del {esperada:%d/%m/%Y} ya tiene informe. No se hace nada.")
+            gb.log(f"{'Segunda pasada' if repaso else 'Corrida programada'}: la rueda del {esperada:%d/%m/%Y} ya tiene informe. No se hace nada.")
             return
 
     items = ny.universo(a.universo)
@@ -237,7 +221,7 @@ def main():
                f"{ny.ESTADISTICA['completadas_meta']} con los datos del papel; {ny.ESTADISTICA['serie_vieja']} pedidos con la serie larga vieja (cuentan como sin respuesta).")
     avisos, datos = [], {"fuente": ny.NOMBRE, "series_completadas": dict(ny.ESTADISTICA)}
     if repaso:
-        avisos.append(f"Segunda pasada de la mañana ({ahora_ny:%d/%m/%Y %H:%M}, hora de Nueva York): la rueda del {ny.rueda_esperada_ny(ahora_ny):%d/%m/%Y} todavía no tenía informe "
+        avisos.append(f"Segunda pasada de madrugada ({ahora_ny:%d/%m/%Y %H:%M}, hora de Nueva York): la rueda del {ny.rueda_esperada_ny(ahora_ny):%d/%m/%Y} todavía no tenía informe "
                       "(la corrida de la noche no la encontró en Yahoo o no llegó a correr).")
     elif a.programado:
         avisos += aviso_de_atraso(ahora_ny)

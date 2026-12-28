@@ -1,6 +1,6 @@
 """Pruebas de la pestaña SAN MARINO (MACD a punto de cruzar): cálculo, condiciones, listado, parámetros, corrida y página:  python tests_macd.py"""
 import ast, json, math, os, re, sys, tempfile, unittest
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from unittest import mock
 
 import backtest as bt
@@ -497,6 +497,29 @@ class Corrida(unittest.TestCase):
         self.assertIsNone(etiqueta); self.assertFalse(r.get("salteado")); self.assertEqual(r["fecha_datos"], "2026-10-13")
         self.assertTrue(any("llegó con atraso" in x for x in r["avisos"]))
         self.assertEqual([f["ticker"] for f in r["lista"]], ["T"])
+
+    MIERCOLES_MADRUGADA = datetime(2026, 10, 14, 4, 7, tzinfo=AR)
+
+    def test_pasada_de_madrugada_publica_la_rueda_anterior_si_todavia_no_tiene_lista(self):
+        with mock.patch.object(gs.gi, "rueda_ya_publicada", lambda esperada, key, funcion="informe", carpeta=None, revisar=6: False):
+            self.correr(["--programado", "--repaso"], ahora=self.MIERCOLES_MADRUGADA)
+        fn, r, etiqueta = self.guardados[0]
+        self.assertEqual(fn, "sanmarino"); self.assertIsNone(etiqueta); self.assertFalse(r.get("salteado")); self.assertEqual(r["fecha_datos"], "2026-10-13")
+        self.assertTrue(any("Segunda pasada de madrugada" in x for x in r["avisos"])); self.assertEqual([f["ticker"] for f in r["lista"]], ["T"])
+
+    def test_pasada_de_madrugada_no_hace_nada_si_la_rueda_ya_tiene_lista(self):
+        pedidas = []
+        def ya(esperada, key, funcion="informe", carpeta=None, revisar=6):
+            pedidas.append((esperada, funcion)); return True
+        with mock.patch.object(gs.gi, "rueda_ya_publicada", ya), mock.patch.object(gs.gb, "bajar_historico", side_effect=AssertionError("no tiene que bajar nada")):
+            self.correr(["--programado", "--repaso"], ahora=self.MIERCOLES_MADRUGADA)
+            self.correr(["--programado"])                                                          # la de la tarde tampoco la repite
+        self.assertEqual(pedidas, [(date(2026, 10, 13), "sanmarino")] * 2); self.assertEqual(self.guardados, [])
+
+    def test_pasada_de_madrugada_sin_la_rueda_no_publica_ni_saltea(self):
+        with mock.patch.object(gs.gi, "rueda_ya_publicada", lambda esperada, key, funcion="informe", carpeta=None, revisar=6: False):
+            self.correr(["--programado", "--repaso"], ahora=datetime(2026, 10, 15, 4, 7, tzinfo=AR))
+        self.assertEqual(self.guardados, []); self.assertFalse(os.path.exists(self.pfile))
 
     def test_los_parametros_pedidos_se_usan_y_quedan_guardados(self):
         self.correr(["--dist", "0,3", "--dias", "3"])

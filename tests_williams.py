@@ -239,6 +239,14 @@ class SegundaPasada(unittest.TestCase):
         gw.generar.guardar("williams", informe("2025-03-10", "08:30"), key, carpeta=d)
         self.assertTrue(gw.ya_publicada(esp, key, carpeta=d))
 
+    def test_una_manual_no_cuenta_como_publicada(self):
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        key = gw.generar.derivar("una-clave-de-prueba-bien-larga", gw.generar.cargar_meta(d))
+        esp = {"accion": date(2025, 3, 10), "cedear": date(2025, 3, 10), "cedear_ny": date(2025, 3, 10)}
+        gw.generar.guardar("williams", {"funcion": "williams", "contexto": {"hora_mercado": "2025-03-10T21:00:00-03:00", "origen": "manual"},
+                                        "grupos": {g: {"fecha": "2025-03-10"} for g in esp}}, key, carpeta=d)
+        self.assertFalse(gw.ya_publicada(esp, key, carpeta=d))          # pudo correr con otros límites: la programada sale igual
+
 
 class Limites(unittest.TestCase):
     def test_con_limites(self):
@@ -306,12 +314,24 @@ class Workflow(unittest.TestCase):
     def test_workflow(self):
         wf = leer(".github", "workflows", "williams.yml")
         for frag in ("python generar_williams.py $EXTRA", "python tests_williams.py", "group: caidas", "CLAVE_ACCESO: ${{ secrets.CLAVE_ACCESO }}", "publicar_cambios.sh",
-                     "cron: '15 22 * * 1-5'", "cron: '30 11 * * 2-6'", '[ "$CRON" = "30 11 * * 2-6" ]', "workflow_dispatch",
+                     "cron: '15 22 * * 1-5'", "workflow_dispatch",
                      "W_SOBREVENTA: ${{ inputs.sobreventa }}", "W_DOBLE_PICO: ${{ inputs.doble_pico }}",
                      '"--periodo=$W_PERIODO" "--sobrecompra=$W_SOBRECOMPRA" "--sobreventa=$W_SOBREVENTA" "--doble-pico=$W_DOBLE_PICO"'):
             self.assertIn(frag, wf, frag)
+        self.assertNotIn("30 11 * * 2-6", wf); self.assertNotIn("--repaso", wf)          # la segunda pasada pasó al Repaso de madrugada
         self.assertNotIn("${{ inputs.", wf.split("run: |")[-1])          # lo que escribe la persona entra por variables de entorno, nunca pegado en el comando
         self.assertLessEqual(wf.count("description:"), 10)                   # tope de GitHub de entradas
+
+    def test_repaso_de_madrugada(self):
+        wf = leer(".github", "workflows", "madrugada.yml")
+        self.assertIn("cron: '7 1,3,5,7,9 * * 2-6'", wf)                    # 22:07 a 06:07 de Argentina si GitHub las larga a horario; con el atraso, alguna cae antes de las 7:00
+        for g in ("generar_informe.py", "generar_sanmarino.py", "generar_sanmarino_dolar.py", "generar_williams.py"):
+            self.assertIn(f"run: python {g} --programado --repaso", wf, g)
+        self.assertEqual(wf.count("CLAVE_ACCESO: ${{ secrets.CLAVE_ACCESO }}"), 4)
+        self.assertEqual(wf.count("steps.pruebas.outcome == 'success'"), 4)     # si fallan las pruebas no corre ningún sistema
+        for frag in ("group: caidas", "publicar_cambios.sh", "workflow_dispatch", "python tests_williams.py", "python tests_dolar.py", "python tests_macd.py", "python tests_informe.py"):
+            self.assertIn(frag, wf, frag)
+        self.assertNotIn("inputs.", wf)                                        # sin entradas: hace siempre lo mismo
 
     def test_no_se_imprimen_tickers(self):
         src = leer("generar_williams.py")

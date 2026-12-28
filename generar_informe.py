@@ -4,6 +4,8 @@ CIFRADO en docs/data (lo lee la misma página, pestaña CANDIDATOS). No es un ba
 
     python generar_informe.py                       CLAVE_ACCESO en el entorno (en GitHub: un "secret")
     python generar_informe.py --programado          corrida automática de las 18:00: si hoy no hubo rueda o faltan datos, saltea y avisa (no falla)
+    python generar_informe.py --programado --repaso pasada de madrugada (Repaso de madrugada): publica la rueda anterior SOLO si todavía no tiene lista
+                                                    (si ya la tiene, o BYMA sigue sin la rueda, no hace nada: ni informe, ni salteo, ni mail)
     python generar_informe.py --piso 2000 --media 150 --recorrido 8 --rb 1,5    cambia parámetros (quedan guardados en parametros.json)
     python generar_informe.py --cache c.json        guarda/usa el histórico bajado (desarrollo local)
     python generar_informe.py --solo-claro r.json   escribe el resultado SIN cifrar y no publica (desarrollo local)
@@ -43,6 +45,17 @@ def rueda_esperada(ahora):
     while d.weekday() >= 5:
         d -= timedelta(days=1)
     return d
+
+
+def rueda_ya_publicada(esperada, key, funcion="informe", carpeta=None, revisar=6):
+    """¿La rueda 'esperada' ya tiene lista programada de 'funcion' (informe o sanmarino)? Ver generar.rueda_ya_publicada."""
+    return generar.rueda_ya_publicada(funcion, esperada, key, carpeta, revisar)
+
+
+def aviso_de_repaso(ahora):
+    """Aviso del informe que publica la pasada de madrugada."""
+    return [f"Segunda pasada de madrugada ({ahora:%d/%m/%Y %H:%M}): la rueda del {rueda_esperada(ahora):%d/%m/%Y} todavía no tenía lista "
+            "(la corrida de la tarde no llegó a correr o salió salteada)."]
 
 
 def aviso_de_atraso(ahora):
@@ -239,6 +252,7 @@ def main():
     ap.add_argument("--solo-claro", metavar="ARCHIVO", help="escribe el resultado sin cifrar y no publica (desarrollo local)")
     ap.add_argument("--hoy", metavar="AAAA-MM-DD", help="solo desarrollo: fija la fecha de corte (se descartan las velas desde ese día)")
     ap.add_argument("--programado", action="store_true", help="corrida automática: si hoy no hubo rueda o faltan datos, la saltea y lo avisa (no falla)")
+    ap.add_argument("--repaso", action="store_true", help="con --programado: pasada de madrugada; publica la rueda anterior solo si todavía no tiene lista, si no, no hace nada")
     ap.add_argument("--parametros", default=parametros.ARCHIVO, help="archivo donde quedan guardados los parámetros editables")
     for c, ayuda in (("piso", "piso de liquidez en millones de $"), ("media", "largo de la media de tendencia (ruedas)"),
                      ("recorrido", "recorrido mínimo a la resistencia (en %%)"), ("rb", "relación riesgo/beneficio mínima")):
@@ -266,8 +280,12 @@ def main():
     textos_cambios = [f"{parametros.POR_CLAVE[c]['nombre']}: {v0:g} → {v1:g}" for c, (v0, v1) in cambios.items()]
     gb.log("Parámetros: " + ", ".join(f"{c}={v:g}" for c, v in valores.items()) + (" (cambiados en esta corrida: " + "; ".join(textos_cambios) + ")" if cambios else " (los guardados)"))
     origen = "programada" if a.programado else "manual"
+    repaso = a.programado and a.repaso
 
     def publicar_salteo(motivo, rel, ref=None, datos=None):
+        if repaso:                                                    # la pasada de madrugada nunca publica salteos: si no puede, no hace nada
+            gb.log("Segunda pasada: " + motivo + " No se publica nada en la segunda pasada.")
+            return
         out = armar_salteado(motivo, rel, guardados, ref, datos)      # un salteo no aplica ni guarda lo que se pidió en esta corrida
         anotar("SALTEADO: " + motivo)
         if a.solo_claro:
@@ -289,6 +307,11 @@ def main():
         gb.log(f"AVISO: {ex}; se usa el reloj del servidor.")
     corte = date.fromisoformat(a.hoy) if a.hoy else corte_de_datos(rel.ahora())
     gb.log(f"Hora de mercado: {rel.ahora().isoformat(timespec='seconds')} — {rel.fuente}. Se usan velas anteriores al {corte}.")
+    if a.programado and not a.solo_claro:                             # la de la tarde y la de madrugada: una rueda que ya tiene lista no se vuelve a publicar ni a mandar
+        esperada = rueda_esperada(rel.ahora())
+        if rueda_ya_publicada(esperada, generar.derivar(clave, generar.cargar_meta())):
+            gb.log(f"{'Segunda pasada' if repaso else 'Corrida programada'}: la rueda del {esperada:%d/%m/%Y} ya tiene lista. No se hace nada.")
+            return
 
     try:
         especies = conector.universo()
@@ -303,7 +326,9 @@ def main():
     ahora = rel.ahora()
     avisos, datos = [], {}
     avisos += avisos_de_fuente(datos)
-    if a.programado:
+    if repaso:
+        avisos += aviso_de_repaso(ahora)
+    elif a.programado:
         avisos += aviso_de_atraso(ahora)
     if not a.hoy and sesion_cerrada(ahora) and conector.FUENTE != "respaldo":   # con la fuente de respaldo no hay panel de BYMA con qué armar la vela de hoy: se usa el histórico tal cual
         # la rueda de hoy ya terminó: si el histórico todavía no la trae, se arma con el panel (solo si es coherente)

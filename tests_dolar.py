@@ -458,6 +458,17 @@ class Corrida(unittest.TestCase):
         with open(os.path.join(d, "indice.json"), "w", encoding="utf-8") as f:
             json.dump(indice, f)
         self.assertTrue(gd.rueda_ya_publicada(date(2026, 12, 16), key, d))
+        escribir("2026-12-18-0100-sanmarinodolar.json", {"fecha_datos": "2026-12-17", "contexto": {"origen": "manual"}})     # una manual no cuenta: la programada sale igual
+        indice.insert(0, {"archivo": "2026-12-18-0100-sanmarinodolar.json", "fecha": "2026-12-18", "hora": "01:00", "funcion": "sanmarinodolar"})
+        with open(os.path.join(d, "indice.json"), "w", encoding="utf-8") as f:
+            json.dump(indice, f)
+        self.assertFalse(gd.rueda_ya_publicada(date(2026, 12, 17), key, d))
+
+    def test_la_corrida_de_la_tarde_no_repite_una_rueda_que_ya_tiene_lista(self):
+        with mock.patch.object(gd, "rueda_ya_publicada", lambda esperada, key, carpeta=None, revisar=6: True), \
+                mock.patch.object(gd, "bajar_historico", side_effect=AssertionError("no tiene que bajar nada")):
+            self.correr(["--programado"])
+        self.assertEqual(self.guardados, [])
 
     def test_menos_de_la_mitad_de_los_papeles_con_datos_se_saltea(self):
         self.correr(["--programado"], barras={"AAA": self.barras["AAA"]}, ahora=self.MARTES)
@@ -634,9 +645,8 @@ class Workflow(unittest.TestCase):
         self.assertLessEqual(len(entradas), 10)                                                           # tope de GitHub para un workflow manual
         self.assertEqual(sorted(entradas), sorted(p["wf"] for p in self.pdef()))
         self.assertIn("cron: '30 21 * * 1-5'", wf)                                                        # 21:30 UTC: siempre después del cierre de Nueva York (21:00 UTC en invierno)
-        self.assertIn("cron: '0 11 * * 2-6'", wf)                                                         # segunda pasada de la mañana (martes a sábado)
-        self.assertIn('[ "$CRON" = "0 11 * * 2-6" ]; then EXTRA="--programado --repaso"', wf)
-        self.assertIn("CRON: ${{ github.event.schedule }}", wf)
+        self.assertNotIn("0 11 * * 2-6", wf)                                                              # la segunda pasada pasó al Repaso de madrugada
+        self.assertNotIn("--repaso", wf)
         self.assertNotIn("de fabrica 100", wf)
         for frag in ("CLAVE_ACCESO", "generar_sanmarino_dolar.py", "publicar_cambios.sh", "python tests_dolar.py", "group: caidas"):
             self.assertIn(frag, wf)

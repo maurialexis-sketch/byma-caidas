@@ -18,7 +18,7 @@ Segundo listado, «Doble pico Williams» (doble_pico): la figura de dos mínimos
     python generar_williams.py --periodo=14 --sobrecompra=-20 --sobreventa=-77   corrida manual con el período y los límites elegidos en la página (vacío = el de fábrica)
     python generar_williams.py --doble-pico=2,5,-70,5,2,3   corrida manual con los parámetros del listado «Doble pico Williams» elegidos en la página (vacío = los de fábrica)
     python generar_williams.py --programado         corrida automática: si ningún grupo tiene la rueda que corresponde, saltea y avisa (no falla)
-    python generar_williams.py --programado --repaso  segunda pasada de la mañana: publica solo si la rueda anterior todavía no tiene informe completo
+    python generar_williams.py --programado --repaso  pasada de madrugada (Repaso de madrugada): publica solo si la rueda anterior todavía no tiene informe completo
     python generar_williams.py --cache c.json       guarda/usa el histórico bajado (desarrollo local)
     python generar_williams.py --solo-claro r.json  escribe el resultado SIN cifrar y no publica (desarrollo local)
 """
@@ -365,7 +365,8 @@ def grupos_al_dia(grupos, esp):
 
 
 def ya_publicada(esp, key, carpeta=None, revisar=4):
-    """Segunda pasada: ¿alguno de los últimos informes de Williams (no los salteos) ya tiene la rueda esperada en los tres grupos? Se mira la fecha de los datos dentro del informe."""
+    """Corridas programadas (la de la tarde y la de madrugada): ¿alguno de los últimos informes programados de Williams (no los salteos) ya tiene la rueda esperada en los tres grupos?
+    Se mira la fecha de los datos dentro del informe. Si ya la tiene, no se vuelve a publicar ni a mandar por mail."""
     carpeta = carpeta or generar.DATOS
     ruta = os.path.join(carpeta, "indice.json")
     if not os.path.exists(ruta):
@@ -377,6 +378,8 @@ def ya_publicada(esp, key, carpeta=None, revisar=4):
             with open(os.path.join(carpeta, e["archivo"]), encoding="utf-8") as f:
                 r = generar.descifrar(json.load(f), key)
         except Exception:
+            continue
+        if (r.get("contexto") or {}).get("origen", "programada") != "programada":      # una manual pudo correr con otros límites: la programada sale igual
             continue
         if len(grupos_al_dia(r.get("grupos") or {}, esp)) == len(GRUPOS):
             return True
@@ -400,7 +403,7 @@ def main():
     ap.add_argument("--cache", help="archivo JSON para guardar/leer el histórico (desarrollo local)")
     ap.add_argument("--solo-claro", metavar="ARCHIVO", help="escribe el resultado sin cifrar y no publica (desarrollo local)")
     ap.add_argument("--programado", action="store_true", help="corrida automática: si ningún grupo tiene la rueda que corresponde, la saltea y lo avisa (no falla)")
-    ap.add_argument("--repaso", action="store_true", help="con --programado: segunda pasada de la mañana; publica solo si la rueda anterior todavía no tiene informe completo")
+    ap.add_argument("--repaso", action="store_true", help="con --programado: pasada de madrugada; publica solo si la rueda anterior todavía no tiene informe completo")
     ap.add_argument("--periodo", help="corrida manual: período del %%R elegido en la página (vacío = el de fábrica)")
     ap.add_argument("--sobrecompra", help="corrida manual: límite de sobrecompra elegido en la página (vacío = el de fábrica)")
     ap.add_argument("--sobreventa", help="corrida manual: límite de sobreventa elegido en la página (vacío = el de fábrica)")
@@ -434,8 +437,8 @@ def main():
     esp = esperadas(ahora)
     corte = {"accion": gi.corte_de_datos(ahora), "cedear": gi.corte_de_datos(ahora), "cedear_ny": ny.corte_de_datos_ny(ahora_ny)}
     gb.log(f"Hora de mercado: {ahora.isoformat(timespec='seconds')} — {rel.fuente}. Se usan velas anteriores al {corte['accion']} (pesos) y al {corte['cedear_ny']} (Nueva York).")
-    if repaso and not a.solo_claro and ya_publicada(esp, generar.derivar(contrasena, generar.cargar_meta())):
-        gb.log("Segunda pasada: la rueda anterior ya tiene informe completo. No se hace nada.")
+    if a.programado and not a.solo_claro and ya_publicada(esp, generar.derivar(contrasena, generar.cargar_meta())):
+        gb.log(f"{'Segunda pasada' if repaso else 'Corrida programada'}: la rueda ya tiene informe completo. No se hace nada.")
         return
 
     avisos, datos = [], {"fuente_precios": "Yahoo Finance"}
@@ -500,7 +503,7 @@ def main():
                 correo.enviar(out, gb.log)
             return
         if repaso:
-            avisos.append("Segunda pasada de la mañana: la corrida de la noche no encontró en Yahoo la rueda del día (o no llegó a correr).")
+            avisos.append("Segunda pasada de madrugada: la corrida de la noche no encontró en Yahoo la rueda del día (o no llegó a correr).")
 
     out = armar(filas, cp, rel, origen, universo, avisos, datos, grupos)
     out["liquidez"] = pisos

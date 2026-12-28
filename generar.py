@@ -12,7 +12,7 @@ El informe se cifra (AES-256-GCM, clave derivada de CLAVE_ACCESO con PBKDF2-SHA2
 publicado en Pages es ilegible sin la clave; la página lo descifra en el celular y la clave nunca sale de ahí.
 """
 import argparse, base64, hashlib, json, os, re, sys, time, unicodedata
-from datetime import timedelta
+from datetime import date, timedelta
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -140,6 +140,32 @@ def guardar(fn, r, key, carpeta=DATOS, etiqueta=None):
     with open(ruta, "w", encoding="utf-8") as f:
         json.dump(indice, f, ensure_ascii=False)
     return archivo
+
+
+def rueda_ya_publicada(fn, esperada, key, carpeta=None, revisar=6):
+    """¿Alguno de los últimos informes programados de la función 'fn' (no los salteos) ya es de la rueda 'esperada' o de una posterior?
+    Lo usan las corridas programadas (la de la tarde y la pasada de madrugada) para no volver a publicar ni a mandar por mail una rueda que ya tiene lista.
+    Se mira la fecha de los datos dentro del informe (descifrado con la clave de la corrida), no la del archivo: una corrida de la noche puede haber salido con la rueda anterior.
+    Una corrida manual no cuenta (pudo correr con otros parámetros): la programada sale igual."""
+    carpeta = carpeta or DATOS
+    ruta = os.path.join(carpeta, "indice.json")
+    if not os.path.exists(ruta):
+        return False
+    with open(ruta, encoding="utf-8") as f:
+        indice = json.load(f)
+    propios = [e for e in indice if e.get("funcion") == fn and not e.get("etiqueta")][:revisar]          # el índice está de más nuevo a más viejo
+    for e in propios:
+        try:
+            with open(os.path.join(carpeta, e["archivo"]), encoding="utf-8") as f:
+                r = descifrar(json.load(f), key)
+        except Exception:
+            continue                                                                                      # uno que no se puede leer no cuenta como publicado
+        if (r.get("contexto") or {}).get("origen", "programada") != "programada":
+            continue
+        fecha = r.get("fecha_datos")
+        if fecha and date.fromisoformat(fecha) >= esperada:
+            return True
+    return False
 
 
 def main():
