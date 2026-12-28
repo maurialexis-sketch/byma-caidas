@@ -18,6 +18,7 @@ from datetime import date, timedelta
 import requests
 
 import backtest as bt
+import calendario
 import fuente_ny as ny
 import correo, generar, generar_backtest as gb, generar_informe as gi, indices, macd, osciladores, parametros_macd_dolar as pd, reloj, sectores
 
@@ -93,6 +94,9 @@ def aviso_de_atraso(ahora_ny):
     esperada = ny.rueda_esperada_ny(ahora_ny)
     if esperada is None or esperada == ahora_ny.date():
         return []
+    motivo = calendario.feriado(ahora_ny.date(), "nueva_york")
+    if motivo:
+        return [f"Hoy ({ahora_ny:%d/%m/%Y}) no hay rueda en Nueva York ({motivo}): el informe es de la rueda del {esperada:%d/%m/%Y}, la última."]
     return [f"La corrida programada llegó con atraso (GitHub la lanzó el {ahora_ny:%d/%m/%Y} a las {ahora_ny:%H:%M}, hora de Nueva York): el informe es de la rueda del {esperada:%d/%m/%Y}."]
 
 
@@ -252,6 +256,9 @@ def main():
         esperada = ny.rueda_esperada_ny(ahora_ny)
         avisos.append(f"Los datos llegan hasta la rueda del {ref:%d/%m/%Y}, pero la última rueda cerrada de Nueva York es la del {esperada:%d/%m/%Y}: Yahoo todavía no la publicó "
                       "(o ese día fue feriado) y el informe se refiere a una rueda anterior.")
+    corta = calendario.rueda_corta(ref, "nueva_york")
+    if corta:
+        avisos.append(f"La rueda del {ref:%d/%m/%Y} fue corta en Nueva York ({corta}): el volumen de ese día no se compara con el de una rueda normal.")
 
     try:                                                              # la vara (S&P 500 en dólares) es contexto: si Yahoo no responde, el informe sale igual y lo dice
         serie = indices.bajar_yahoo(indices.YAHOO_SIMBOLO["sp500_usd"])

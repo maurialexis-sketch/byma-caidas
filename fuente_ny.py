@@ -17,6 +17,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import requests
 
+import calendario
 import fuente_respaldo as fr
 
 RUTA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cedears_dolar.json")
@@ -99,7 +100,7 @@ def vela_de_meta(meta, ultima=None):
     except (KeyError, TypeError, ValueError):
         return None
     local = datetime.fromtimestamp(rt + meta.get("gmtoffset", -18000), timezone.utc)
-    if local.weekday() >= 5 or (local.hour, local.minute) < CIERRE_REGULAR_NY or min(c, h, l) <= 0 or not (l <= c <= h):
+    if not calendario.es_habil(local.date(), "nueva_york") or (local.hour, local.minute) < CIERRE_REGULAR_NY or min(c, h, l) <= 0 or not (l <= c <= h):
         return None
     d = local.date().isoformat()
     o = ultima["o"] if ultima and ultima["date"] == d else (ultima["c"] if ultima else c)
@@ -150,8 +151,8 @@ def get_daily_ohlc(simbolo, dias=400, corte_ts=None):
 
 
 def _rueda_byma_cerrada_hoy(ahora_ar):
-    """Día hábil en Argentina con la rueda de BYMA ya terminada (las líneas D operan hasta las 17)."""
-    return ahora_ar.weekday() < 5 and (ahora_ar.hour, ahora_ar.minute) >= CIERRE_BYMA_AR
+    """Día hábil de BYMA (calendario.py) con la rueda ya terminada (las líneas D operan hasta las 17). Un feriado no tiene rueda de hoy: se usa la anterior."""
+    return calendario.es_habil(ahora_ar.date(), "byma") and (ahora_ar.hour, ahora_ar.minute) >= CIERRE_BYMA_AR
 
 
 def historial_linea_d(simbolo, ahora_ar, dias=25):
@@ -265,23 +266,20 @@ def hora_ny(dt):
 
 
 def sesion_cerrada_ny(ahora_ny):
-    """Día hábil con la rueda de Nueva York ya terminada (la vela de hoy está completa)."""
-    return ahora_ny.weekday() < 5 and (ahora_ny.hour, ahora_ny.minute) >= HORA_CIERRE_NY
+    """Día hábil de Nueva York (calendario.py: lunes a viernes que no son feriado de la NYSE) con la rueda ya terminada (la vela de hoy está completa)."""
+    return calendario.es_habil(ahora_ny.date(), "nueva_york") and (ahora_ny.hour, ahora_ny.minute) >= HORA_CIERRE_NY
 
 
 def rueda_esperada_ny(ahora_ny):
     """La rueda que debe reflejar una corrida PROGRAMADA que arranca en 'ahora_ny' (hora de Nueva York). Igual criterio que generar_informe.rueda_esperada:
     GitHub atrasa las corridas horas, a veces al día siguiente con la rueda en curso. Día hábil con la rueda cerrada: la de hoy; cualquier otro momento: la última rueda hábil
-    anterior a hoy (la vela de hoy, si la hay, queda afuera por corte_de_datos_ny)."""
+    anterior a hoy (la vela de hoy, si la hay, queda afuera por corte_de_datos_ny). Los feriados de la NYSE salen de feriados.json: el 25/12/2026 no es una rueda faltante."""
     if sesion_cerrada_ny(ahora_ny):
         return ahora_ny.date()
-    d = ahora_ny.date() - timedelta(days=1)
-    while d.weekday() >= 5:
-        d -= timedelta(days=1)
-    return d
+    return calendario.habil_anterior(ahora_ny.date(), "nueva_york")
 
 
 def corte_de_datos_ny(ahora_ny):
     """Fecha desde la cual se descartan velas: hoy si la rueda no cerró (la vela de hoy puede estar a medias); mañana si ya cerró o es fin de semana."""
-    cerrada = ahora_ny.weekday() >= 5 or (ahora_ny.hour, ahora_ny.minute) >= HORA_CIERRE_NY
+    cerrada = not calendario.es_habil(ahora_ny.date(), "nueva_york") or (ahora_ny.hour, ahora_ny.minute) >= HORA_CIERRE_NY
     return ahora_ny.date() + timedelta(days=1) if cerrada else ahora_ny.date()

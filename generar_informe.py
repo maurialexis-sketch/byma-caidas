@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta
 import requests
 
 import backtest as bt
-import config, conector, correo, generar, generar_backtest as gb, indicadores, indices, informe, osciladores, parametros, reloj, sectores
+import calendario, config, conector, correo, generar, generar_backtest as gb, indicadores, indices, informe, osciladores, parametros, reloj, sectores
 
 HORA_CIERRE_COMPLETO = (17, 30)   # a partir de esta hora la vela del día ya está completa; antes, la de hoy puede venir a medias y no se usa
 
@@ -28,8 +28,8 @@ VOLUMEN_MIN = 0.5                 # si el volumen mediano de la última rueda es
 
 
 def sesion_cerrada(ahora):
-    """Día hábil con la rueda ya terminada (la vela de hoy ya debería estar completa)."""
-    return ahora.weekday() < 5 and (ahora.hour, ahora.minute) >= HORA_CIERRE_COMPLETO
+    """Día hábil de BYMA (calendario.py: lunes a viernes que no son feriado) con la rueda ya terminada (la vela de hoy ya debería estar completa)."""
+    return calendario.es_habil(ahora.date(), "byma") and (ahora.hour, ahora.minute) >= HORA_CIERRE_COMPLETO
 
 
 def rueda_esperada(ahora):
@@ -37,14 +37,12 @@ def rueda_esperada(ahora):
     GitHub atrasa las corridas programadas horas (la de las 18:00 llegó a las 23:42, otras pasada la medianoche y la del 14/12/2026 al mediodía del 15/12, con la rueda en curso):
     con el reloj en la mano eso parecía «fuera de hora» y se salteaba.
       - día hábil con la rueda cerrada (desde las 17:30): la de hoy.
-      - cualquier otro momento (madrugada, rueda en curso, fin de semana): la última rueda hábil anterior a hoy. La vela de hoy, si la hay, queda afuera (corte_de_datos),
-        así que el informe es el de esa rueda completa, con el aviso de atraso."""
+      - cualquier otro momento (madrugada, rueda en curso, fin de semana, feriado): la última rueda hábil anterior a hoy. La vela de hoy, si la hay, queda afuera (corte_de_datos),
+        así que el informe es el de esa rueda completa, con el aviso de atraso.
+    Los feriados de BYMA salen de feriados.json (calendario.py): un feriado no es una rueda faltante (el 25/12/2026 se esperaba la rueda de Navidad y se salteaba)."""
     if sesion_cerrada(ahora):
         return ahora.date()
-    d = ahora.date() - timedelta(days=1)
-    while d.weekday() >= 5:
-        d -= timedelta(days=1)
-    return d
+    return calendario.habil_anterior(ahora.date(), "byma")
 
 
 def rueda_ya_publicada(esperada, key, funcion="informe", carpeta=None, revisar=6):
@@ -63,6 +61,9 @@ def aviso_de_atraso(ahora):
     esperada = rueda_esperada(ahora)
     if esperada is None or esperada == ahora.date():
         return []
+    motivo = calendario.feriado(ahora.date(), "byma")
+    if motivo:
+        return [f"Hoy ({ahora:%d/%m/%Y}) no hay rueda en BYMA ({motivo}): el informe es de la rueda del {esperada:%d/%m/%Y}, la última."]
     return [f"La corrida programada llegó con atraso (GitHub la lanzó el {ahora:%d/%m/%Y} a las {ahora:%H:%M}, no a las 18:00): el informe es de la rueda del {esperada:%d/%m/%Y}."]
 
 
@@ -158,8 +159,8 @@ def volumen_relativo(papeles, piso):
 
 
 def corte_de_datos(ahora):
-    """Fecha a partir de la cual se descartan velas: hoy si la rueda no cerró (la vela de hoy no es confiable); mañana si ya cerró o es fin de semana."""
-    cerrada = ahora.weekday() >= 5 or (ahora.hour, ahora.minute) >= HORA_CIERRE_COMPLETO
+    """Fecha a partir de la cual se descartan velas: hoy si la rueda no cerró (la vela de hoy no es confiable); mañana si ya cerró o es fin de semana o feriado."""
+    cerrada = not calendario.es_habil(ahora.date(), "byma") or (ahora.hour, ahora.minute) >= HORA_CIERRE_COMPLETO
     return ahora.date() + timedelta(days=1) if cerrada else ahora.date()
 
 
@@ -188,9 +189,20 @@ def motivo_de_salteo(ahora, ref, n_especies, n_con_datos, vol):
                 f"La última rueda con datos es la del {ref:%d/%m/%Y}.")
     if n_especies and n_con_datos < MIN_RESPUESTAS * n_especies:
         return f"BYMA respondió con datos para solo {n_con_datos} de {n_especies} especies: el informe saldría incompleto."
-    if vol is not None and vol < VOLUMEN_MIN:
+    if vol is not None and vol < VOLUMEN_MIN and not calendario.rueda_corta(ref, "byma"):          # rueda corta conocida (24/12, sin liquidación): se publica con aviso
         return f"La rueda de hoy parece incompleta (el monto mediano de los papeles líquidos es el {vol * 100:.0f}% del normal): no se genera el informe."
     return None
+
+
+def avisos_de_rueda(ref, vol, programado):
+    """Avisos sobre la rueda informada: rueda corta del calendario (se publica igual aunque el monto sea bajo) o, en una manual, una rueda que parece incompleta."""
+    corta = calendario.rueda_corta(ref, "byma")
+    if corta:
+        bajo = f" El monto mediano de los papeles líquidos es el {vol * 100:.0f}% del normal." if vol is not None and vol < VOLUMEN_MIN else ""
+        return [f"La rueda del {ref:%d/%m/%Y} fue especial en BYMA ({corta}): los montos de ese día no se comparan con los de una rueda normal.{bajo}"]
+    if not programado and vol is not None and vol < VOLUMEN_MIN:
+        return [f"La última rueda parece incompleta: el monto mediano de los papeles líquidos es el {vol * 100:.0f}% del normal."]
+    return []
 
 
 def armar_salteado(motivo, rel, valores, ref=None, datos=None):
@@ -295,6 +307,9 @@ def main():
             gb.log("Guardado cifrado (aviso de informe salteado): docs/data/" + generar.guardar("informe", out, generar.derivar(clave, generar.cargar_meta()), etiqueta="SALTEADO"))
             correo.enviar(out, gb.log)
 
+    venc = calendario.aviso_de_vencimiento(date.today())
+    if venc:
+        anotar(venc)
     rel = reloj.Reloj()
     conector.RELOJ = rel.epoch
     try:
@@ -359,11 +374,9 @@ def main():
         motivo = motivo_de_salteo(ahora, ref, len(especies), len(papeles) + len(sin_fecha), vol)
         if motivo:
             return publicar_salteo(motivo, rel, ref, datos)
-    else:
-        if sesion_cerrada(ahora) and ref < ahora.date() and not a.hoy:
-            avisos.append(f"Los datos llegan hasta la rueda del {ref:%d/%m/%Y}. Si hoy hubo rueda, BYMA todavía no la publicó y el informe se refiere a la rueda anterior.")
-        if vol is not None and vol < VOLUMEN_MIN:
-            avisos.append(f"La última rueda parece incompleta: el monto mediano de los papeles líquidos es el {vol * 100:.0f}% del normal.")
+    elif sesion_cerrada(ahora) and ref < ahora.date() and not a.hoy:
+        avisos.append(f"Los datos llegan hasta la rueda del {ref:%d/%m/%Y}. Si hoy hubo rueda, BYMA todavía no la publicó y el informe se refiere a la rueda anterior.")
+    avisos += avisos_de_rueda(ref, vol, a.programado)
     assert not any(indices.es_indice(p.ticker) for p in papeles), "un índice no puede ser un papel operable"
     refs = indices.bajar_todos(barras, ref + timedelta(days=1))
 
