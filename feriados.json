@@ -1,0 +1,82 @@
+{
+  "_que_es": "Calendario de BYMA y de la bolsa de Nueva York que usan las corridas (calendario.py). Se edita a mano: una fecha AAAA-MM-DD y un texto. 'feriados' = no hay rueda. 'ruedas_cortas' = hay rueda, pero corta o con poco movimiento: si el monto sale bajo, la lista se publica con aviso en vez de saltearse. Ante la duda, NO poner un día como feriado: un día que figura como feriado no se espera, y si en realidad hubo rueda esa lista no sale.",
+  "_cubre_hasta": "2027-12-31",
+  "_fuentes": "BYMA: calendario bursátil de byma.com.ar (2026, leído el 28/12/2026) y feriados nacionales 2027 (Ámbito, 23/12/2026). Nueva York: anuncio de NYSE Group del calendario 2026-2028 (ir.theice.com).",
+  "_pendientes_2027": [
+    "20/11 (Soberanía Nacional) cae sábado: si el Gobierno lo pasa al viernes 19 o al lunes 22, agregar esa fecha en byma.feriados.",
+    "Días no laborables con fines turísticos 2027: el decreto no había salido al 22/12/2026. BYMA en 2026 operó esos días (sin liquidación): van en byma.ruedas_cortas, no en feriados.",
+    "24 y 31/12/2027: BYMA los anuncia en diciembre (en 2026: 24 con rueda hasta las 15, 31 sin rueda).",
+    "Jueves Santo 25/03/2027: día no laborable; quedó como rueda corta hasta confirmar con BYMA."
+  ],
+  "byma": {
+    "feriados": {
+      "2026-01-01": "Año Nuevo",
+      "2026-02-16": "Carnaval",
+      "2026-02-17": "Carnaval",
+      "2026-03-24": "Día de la Memoria",
+      "2026-04-02": "Malvinas",
+      "2026-04-03": "Viernes Santo",
+      "2026-05-01": "Día del Trabajador",
+      "2026-05-25": "Revolución de Mayo",
+      "2026-06-15": "Güemes (trasladado)",
+      "2026-07-09": "Día de la Independencia",
+      "2026-08-17": "San Martín",
+      "2026-10-12": "Diversidad Cultural",
+      "2026-11-09": "Visita del Papa León XIV",
+      "2026-11-10": "Visita del Papa León XIV",
+      "2026-11-23": "Soberanía Nacional (trasladado)",
+      "2026-12-08": "Inmaculada Concepción",
+      "2026-12-25": "Navidad",
+      "2026-12-31": "Sin negociación ni liquidación (asueto bancario)",
+      "2027-01-01": "Año Nuevo",
+      "2027-02-08": "Carnaval",
+      "2027-02-09": "Carnaval",
+      "2027-03-24": "Día de la Memoria",
+      "2027-03-26": "Viernes Santo",
+      "2027-04-02": "Malvinas",
+      "2027-05-25": "Revolución de Mayo",
+      "2027-06-21": "Güemes (trasladado)",
+      "2027-07-09": "Día de la Independencia",
+      "2027-08-16": "San Martín (trasladado)",
+      "2027-10-11": "Diversidad Cultural (trasladado)",
+      "2027-12-08": "Inmaculada Concepción"
+    },
+    "ruedas_cortas": {
+      "2026-03-23": "día no laborable: rueda sin liquidación",
+      "2026-07-10": "día no laborable: rueda sin liquidación",
+      "2026-11-06": "Día del Bancario: rueda sin liquidación",
+      "2026-12-07": "día no laborable: rueda sin liquidación",
+      "2026-12-24": "Nochebuena: rueda hasta las 15:00, sin liquidación",
+      "2027-03-25": "Jueves Santo: día no laborable (a confirmar con BYMA)"
+    }
+  },
+  "nueva_york": {
+    "feriados": {
+      "2026-01-01": "New Year's Day",
+      "2026-01-19": "Martin Luther King Jr. Day",
+      "2026-02-16": "Washington's Birthday",
+      "2026-04-03": "Good Friday",
+      "2026-05-25": "Memorial Day",
+      "2026-06-19": "Juneteenth",
+      "2026-07-03": "Independence Day (observado)",
+      "2026-09-07": "Labor Day",
+      "2026-11-26": "Thanksgiving",
+      "2026-12-25": "Christmas",
+      "2027-01-01": "New Year's Day",
+      "2027-01-18": "Martin Luther King Jr. Day",
+      "2027-02-15": "Washington's Birthday",
+      "2027-03-26": "Good Friday",
+      "2027-05-31": "Memorial Day",
+      "2027-06-18": "Juneteenth (observado)",
+      "2027-07-05": "Independence Day (observado)",
+      "2027-09-06": "Labor Day",
+      "2027-11-25": "Thanksgiving",
+      "2027-12-24": "Christmas (observado)"
+    },
+    "ruedas_cortas": {
+      "2026-11-27": "día siguiente a Thanksgiving: cierre a las 13:00 de Nueva York",
+      "2026-12-24": "Nochebuena: cierre a las 13:00 de Nueva York",
+      "2027-11-26": "día siguiente a Thanksgiving: cierre a las 13:00 de Nueva York"
+    }
+  }
+}

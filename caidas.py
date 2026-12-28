@@ -27,7 +27,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-import conector, config
+import calendario, conector, config
 
 AR = timezone(timedelta(hours=-3))
 
@@ -122,8 +122,8 @@ def alertas_datos(d, ref, hoy):
     prev = d["cierre_previo_panel"]
     if prev and abs(prev / c[-1]["c"] - 1) * 100 > MAX_DIF_CIERRE_PREVIO:
         a.append(f"cierre previo panel {prev} vs histórico {c[-1]['c']}")
-    if hoy.weekday() >= 5:
-        a.append("hoy no es día hábil")
+    if not calendario.es_habil(hoy, "byma"):
+        a.append("hoy no es día hábil (fin de semana o feriado de BYMA)")
     return a
 
 

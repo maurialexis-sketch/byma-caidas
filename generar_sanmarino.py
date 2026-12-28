@@ -184,11 +184,9 @@ def main():
         motivo = gi.motivo_de_salteo(ahora, ref, len(especies), len(papeles) + len(sin_fecha), vol)
         if motivo:
             return publicar_salteo(motivo, rel, ref, datos)
-    else:
-        if gi.sesion_cerrada(ahora) and ref < ahora.date() and not a.hoy:
-            avisos.append(f"Los datos llegan hasta la rueda del {ref:%d/%m/%Y}. Si hoy hubo rueda, BYMA todavía no la publicó y el informe se refiere a la rueda anterior.")
-        if vol is not None and vol < gi.VOLUMEN_MIN:
-            avisos.append(f"La última rueda parece incompleta: el monto mediano de los papeles líquidos es el {vol * 100:.0f}% del normal.")
+    elif gi.sesion_cerrada(ahora) and ref < ahora.date() and not a.hoy:
+        avisos.append(f"Los datos llegan hasta la rueda del {ref:%d/%m/%Y}. Si hoy hubo rueda, BYMA todavía no la publicó y el informe se refiere a la rueda anterior.")
+    avisos += gi.avisos_de_rueda(ref, vol, a.programado)
     assert not any(indices.es_indice(p.ticker) for p in papeles), "un índice no puede ser un papel operable"
 
     try:                                                              # la vara (S&P 500 en pesos) es contexto: si Yahoo no responde, el informe sale igual y lo dice

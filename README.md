@@ -39,8 +39,24 @@ Sirve para que otra herramienta (por ejemplo un asistente con acceso a ese Gmail
 ## Cómo funciona el horario
 GitHub atrasa los trabajos programados (a veces 30 min o más). Por eso el workflow arranca ~30 min antes (11:30 y 15:20, hora
 Argentina) y `generar.py --esperar` espera hasta las 12:00 / 15:50 exactas medidas con `reloj.py`. Si GitHub llega más tarde,
-corre enseguida y el informe indica la hora real. Lunes a viernes; los feriados no se conocen (ver Limitaciones).
+corre enseguida y el informe indica la hora real. Lunes a viernes; los feriados salen de `feriados.json` (ver «Feriados y ruedas cortas»).
 El botón del pie de la página ("Correr ahora") abre GitHub para lanzar una corrida a mano.
+
+### Feriados y ruedas cortas: `feriados.json` (28/12/2026)
+- **Por qué**: sin calendario, un feriado parecía una rueda faltante. El 25/12/2026 Saint Marino Dólar salió SALTEADO («Hoy 25/12 no hay datos de la rueda de Nueva York»),
+  Williams también y el 26/12 marcó ATRASADA la rueda de Nueva York; la manual del 27/12 avisó que faltaba la del 25. Y el 24/12 (rueda corta de BYMA, hasta las 15:00)
+  Candidatos y San Marino salieron SALTEADO por «la rueda de hoy parece incompleta» (monto mediano bajo).
+- **Qué es**: `feriados.json` lista, para `byma` y `nueva_york`, los `feriados` (no hay rueda) y las `ruedas_cortas` (hay rueda, corta o con poco movimiento),
+  fecha `AAAA-MM-DD` y un texto. Cubre 2026 y 2027 (`_cubre_hasta`); `_pendientes_2027` dice qué falta confirmar (el 20/11 que cae sábado, los días turísticos, 24 y 31/12/2027).
+  Fuentes: calendario bursátil de BYMA (2026), feriados nacionales 2027 y el calendario de la NYSE 2026-2028. Lo lee `calendario.py`.
+- **Qué cambia**: `generar_informe.rueda_esperada` y `fuente_ny.rueda_esperada_ny` saltan los feriados (un feriado no se espera, no da salteo ni ATRASADA; la rueda esperada es la
+  hábil anterior). Lo usan los cuatro sistemas y el repaso de madrugada. En una **rueda corta** de BYMA el monto bajo no saltea: la lista sale con un aviso. En Nueva York
+  (sin chequeo de monto) solo se avisa. Un informe de un día feriado dice «Hoy no hay rueda (feriado): el informe es de la rueda del …» en vez de «llegó con atraso».
+  La liquidez de las líneas D en un feriado usa la rueda anterior (no la foto del día).
+- **Qué no cambia**: reglas de los sistemas, filtros y pisos de liquidez. Una rueda normal con monto muy bajo se sigue salteando.
+- **Cómo editarlo**: agregar la fecha con su texto. Ante la duda, **no** poner un día como feriado: si figura como feriado y hubo rueda, esa lista no sale (la programada
+  espera la rueda anterior, que ya está publicada). Si el archivo queda mal escrito, las corridas no fallan: usan solo lunes a viernes y lo anotan en la corrida.
+  Desde 45 días antes de `_cubre_hasta`, el informe diario deja una anotación en Actions para cargar el año siguiente. Pruebas: `tests_calendario.py`.
 
 ### Listas en el mail antes de las 7:30: «Repaso de madrugada» (28/12/2026)
 Pedido del dueño: tener las cuatro listas (Candidatos, San Marino, Saint Marino Dólar y Williams) de la última rueda cerrada en el mail a las 7:30, para trabajar con ellas
@@ -79,7 +95,7 @@ la rueda de Nueva York, puede que ninguna pasada caiga antes de las 7:30; la lis
 - **Los precios de BYMA vienen con ~20-25 min de atraso** (datos abiertos): el "precio de ahora" de las 12:00 es el de ~11:35.
   La página lo muestra y avisa si el atraso es anormal (más de 45 min).
 - **No hay botón "ejecutar" propio**: una página estática no puede correr Python. "Correr ahora" lanza el workflow en GitHub.
-- **Feriados**: sin calendario. Se avisa si el cierre previo del panel no coincide con el histórico en la mayoría de los papeles.
+- **Feriados**: los que figuran en `feriados.json` (ver «Feriados y ruedas cortas»). Si falta uno, se avisa si el cierre previo del panel no coincide con el histórico en la mayoría de los papeles.
 - **Fecha de la vela del panel**: el conector agrega la vela armada con el panel de BYMA con la fecha de la rueda que muestra: hoy en día hábil
   desde las 11:00; si no (fin de semana o madrugada), la última rueda hábil anterior. Si el histórico ya trae esa rueda, no se agrega (no se duplica).
   En un feriado entre semana el panel puede quedar fechado mal.
@@ -159,7 +175,7 @@ Se lanza a pedido: Actions → **Backtest** → *Run workflow*. Baja el históri
   viernes a las 18:00 de Argentina (`cron: '0 21 * * 1-5'`, UTC). Esa corrida usa `--programado`: si hoy no hubo rueda (feriado, sin operaciones, BYMA todavía no
   publicó), si BYMA no responde, si respondió menos de la mitad de las especies o si la rueda parece incompleta, **no falla ni publica un informe con datos
   viejos**: guarda un aviso cifrado (aparece en el historial de la pestaña como «SALTEADO», con el motivo y un botón al último informe válido) y deja una
-  anotación en la corrida de GitHub. No hay calendario de feriados: se detecta porque no hay datos de la rueda del día. Una corrida manual nunca se saltea.
+  anotación en la corrida de GitHub. Los feriados de `feriados.json` no se esperan; uno que no figure se detecta porque no hay datos de la rueda del día. En una rueda corta del calendario el monto bajo no saltea (se avisa). Una corrida manual nunca se saltea.
   **Atraso de GitHub (desde el 18/11/2026):** GitHub lanza las corridas programadas con horas de atraso (la de las 18:00 llegó a las 23:42 y a las 00:00 del día siguiente). Antes, una
   corrida que llegaba pasada la medianoche se salteaba por «fuera de la hora de cierre» aunque los datos estuvieran bien (le pasó a la del lunes 16/11). Ahora, si arranca de madrugada
   (antes de las 11:00, cuando todavía no hay rueda en curso), informa la **última rueda hábil anterior** (el lunes o el fin de semana, la del viernes) y el informe lleva un aviso
@@ -382,8 +398,8 @@ Lo mismo que SAN MARINO (listado 1 «a punto de cruzar», listado 2 «despegó»
   lo confirma el log de la próxima corrida («Serie de Yahoo completada…» y «Última vela por papel…»).
 - **Valores de fábrica**: los mismos de San Marino (MACD 12/26/9, 2 ruedas, 0,5%, listado 2 de 0,15% / 3 ruedas / Vortex de 14), pero se guardan aparte (`parametros_macd_dolar.json`). **No se recalibraron** para gráficos en dólares, que son menos
   volátiles que los de CEDEARs en pesos: con el 0,5% el 25/11/2026 había 71 papeles «a punto de cruzar» de 267 evaluados. Se ajusta desde la página.
-- **Calendario**: la rueda esperada se calcula con la hora de **Nueva York** (con su horario de verano, `fuente_ny.hora_ny`): día hábil desde las 16:30 → la de hoy; en cualquier otro momento (madrugada, rueda en curso, fin de semana) → la última rueda hábil anterior, con aviso de atraso (desde el 15/12/2026; antes, con la rueda en curso se salteaba). No hay calendario
-  de feriados de EE.UU.: se detecta porque Yahoo no trae la rueda del día (el 26/11/2026, Acción de Gracias, el informe quedó en la rueda del 25). Cron: lunes a viernes 21:30 UTC (siempre después del cierre) y GitHub lo atrasa como al resto. **Segunda pasada** (17/12/2026; desde el 28/12/2026 la hace el «Repaso de madrugada», varias veces por noche, ver «Cómo funciona el horario») con `--programado --repaso`. Si la rueda del día hábil anterior todavía no tiene informe (mira la fecha de los datos dentro de los últimos informes, no la del archivo), la publica con un aviso; si ya lo tiene, o Yahoo sigue sin la rueda, no hace nada (ni informe, ni salteo, ni mail). Por qué: el 16/12/2026 la corrida de la noche (20:54 en Nueva York) salió SALTEADO porque Yahoo todavía no tenía la rueda del día para ninguno de los 268 papeles, y sí la tenía a las 05:07 del día siguiente (el 15/12 pasó algo parecido a la madrugada). No es el caso de la corrida atrasada con la rueda en curso que arregló el PR 8: acá la corrida llegó a tiempo y faltaba el dato.
+- **Calendario**: la rueda esperada se calcula con la hora de **Nueva York** (con su horario de verano, `fuente_ny.hora_ny`): día hábil desde las 16:30 → la de hoy; en cualquier otro momento (madrugada, rueda en curso, fin de semana) → la última rueda hábil anterior, con aviso de atraso (desde el 15/12/2026; antes, con la rueda en curso se salteaba). Los feriados
+  de la NYSE salen de `feriados.json` (desde el 28/12/2026; antes se detectaban porque Yahoo no traía la rueda: el 26/11/2026, Acción de Gracias, el informe quedó en la rueda del 25). Cron: lunes a viernes 21:30 UTC (siempre después del cierre) y GitHub lo atrasa como al resto. **Segunda pasada** (17/12/2026; desde el 28/12/2026 la hace el «Repaso de madrugada», varias veces por noche, ver «Cómo funciona el horario») con `--programado --repaso`. Si la rueda del día hábil anterior todavía no tiene informe (mira la fecha de los datos dentro de los últimos informes, no la del archivo), la publica con un aviso; si ya lo tiene, o Yahoo sigue sin la rueda, no hace nada (ni informe, ni salteo, ni mail). Por qué: el 16/12/2026 la corrida de la noche (20:54 en Nueva York) salió SALTEADO porque Yahoo todavía no tenía la rueda del día para ninguno de los 268 papeles, y sí la tenía a las 05:07 del día siguiente (el 15/12 pasó algo parecido a la madrugada). No es el caso de la corrida atrasada con la rueda en curso que arregló el PR 8: acá la corrida llegó a tiempo y faltaba el dato.
 - **Listado 3 «en curso» (seguimiento, 10/12/2026)**: el dueño notó que los papeles desaparecían de la pantalla apenas cumplían el objetivo: salen del listado 1 al cruzar y, si no pasan el listado 2 (cruce de hace 3 ruedas o
   menos, separación de 0,15% o menos, histograma abriéndose y Vortex), no figuran en ninguna lista aunque el MACD siga por encima de la señal. El listado 3 (`macd.listado3`) los mantiene a la vista: todo CEDEAR con el MACD **por encima
   de la señal y con el cruce hacia arriba a la vista** en el histórico, sin tope de ruedas, de separación ni de Vortex (se muestra, no filtra). **Sale cuando el MACD vuelve a cruzar hacia abajo** (histograma ≤ 0), la misma salida del backtest

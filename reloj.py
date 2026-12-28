@@ -10,6 +10,8 @@ import email.utils, threading, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
+import calendario
+
 AR = timezone(timedelta(hours=-3))
 BYMA = "https://open.bymadata.com.ar/vanoms-be-core/rest/api/bymadata/free/leading-equity"
 # (nombre, url, método). BYMA contesta 405 a un GET, pero la cabecera Date viene igual.
@@ -96,9 +98,8 @@ class Reloj:
 
 
 def mercado_abierto(ahora, apertura=(10, 30), cierre=(17, 0)):
-    """Horario estimado de rueda (lunes a viernes; se vieron operaciones desde las 10:37). No sabe de feriados:
-    eso lo marca el servidor con los datos."""
-    if ahora.weekday() >= 5:
+    """Horario estimado de rueda (días hábiles de BYMA según feriados.json; se vieron operaciones desde las 10:37). No sabe de ruedas cortas."""
+    if not calendario.es_habil(ahora.date(), "byma"):
         return False
     return ahora.replace(hour=apertura[0], minute=apertura[1], second=0, microsecond=0) <= ahora < \
         ahora.replace(hour=cierre[0], minute=cierre[1], second=0, microsecond=0)
