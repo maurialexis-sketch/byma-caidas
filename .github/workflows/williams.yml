@@ -4,15 +4,15 @@ name: Williams (%R de acciones y CEDEARs)
 #   1) A demanda: boton "Correr ahora" de la pestana WILLIAMS (o Actions -> Williams -> Run workflow). Corre con el periodo y los limites del %R que esten cargados en la pagina
 #      (entradas periodo, sobrecompra, sobreventa y doble_pico, el segundo listado; vacias = las de fabrica de config_osciladores.json). No se guardan: la proxima corrida automatica vuelve a las de fabrica.
 #   2) Automatico: lunes a viernes a las 22:15 UTC (19:15 en Argentina), con BYMA (17:30 AR) y Nueva York (16:00 NY) cerrados y despues de las otras tres corridas de la tarde.
-#      Segunda pasada: martes a sabado a las 11:30 UTC (08:30 en Argentina): si la rueda anterior todavia no tiene informe completo (Yahoo no la tenia a la noche, o GitHub no la corrio),
-#      lo publica; si ya lo tiene, o Yahoo sigue sin la rueda, no hace nada (ni informe, ni salteo, ni mail).
+#      Segunda pasada: la hace el workflow "Repaso de madrugada" (madrugada.yml), varias veces por noche, para que la lista este en el mail antes de las 7:30: si la rueda todavia no
+#      tiene informe completo (Yahoo no la tenia a la noche, o GitHub no la corrio), lo publica; si ya lo tiene, o Yahoo sigue sin la rueda, no hace nada.
+#      Si la rueda ya tiene lista completa (por ejemplo, la saco el repaso antes que esta), esta corrida no la vuelve a publicar ni a mandar.
 #      Comparte el grupo 'caidas' con los demas trabajos: nunca corren a la vez. Si ningun grupo tiene la rueda que corresponde (feriado) o faltan datos, SALTEA y deja el aviso en la pagina.
 # Calcula el Williams %R de todas las acciones y CEDEARs en pesos de BYMA (lista de los paneles de BYMA) y de los CEDEARs que Bull Market ofrece en dolares (cedears_dolar.json),
 # con los precios de Yahoo Finance. Lo cifra con CLAVE_ACCESO y lo publica en la misma pagina. Es informacion, no una recomendacion de compra.
 on:
   schedule:
     - cron: '15 22 * * 1-5'
-    - cron: '30 11 * * 2-6'
   workflow_dispatch:
     inputs:
       periodo:
@@ -69,7 +69,6 @@ jobs:
           GMAIL_USUARIO: ${{ secrets.GMAIL_USUARIO }}       # copia en claro por mail (correo.py); si no están cargados, no se manda
           GMAIL_CLAVE_APP: ${{ secrets.GMAIL_CLAVE_APP }}
           EVENTO: ${{ github.event_name }}
-          CRON: ${{ github.event.schedule }}
           W_PERIODO: ${{ inputs.periodo }}               # por variable de entorno, no pegado en el comando: el texto lo escribe la persona
           W_SOBRECOMPRA: ${{ inputs.sobrecompra }}
           W_SOBREVENTA: ${{ inputs.sobreventa }}
@@ -77,7 +76,6 @@ jobs:
         run: |
           EXTRA=""
           if [ "$EVENTO" = "schedule" ]; then EXTRA="--programado"; fi
-          if [ "$EVENTO" = "schedule" ] && [ "$CRON" = "30 11 * * 2-6" ]; then EXTRA="--programado --repaso"; fi
           if [ "$EVENTO" = "schedule" ]; then
             python generar_williams.py $EXTRA
           else

@@ -42,6 +42,30 @@ Argentina) y `generar.py --esperar` espera hasta las 12:00 / 15:50 exactas medid
 corre enseguida y el informe indica la hora real. Lunes a viernes; los feriados no se conocen (ver Limitaciones).
 El botón del pie de la página ("Correr ahora") abre GitHub para lanzar una corrida a mano.
 
+### Listas en el mail antes de las 7:30: «Repaso de madrugada» (28/12/2026)
+Pedido del dueño: tener las cuatro listas (Candidatos, San Marino, Saint Marino Dólar y Williams) de la última rueda cerrada en el mail a las 7:30, para trabajar con ellas
+(la mesa las lee a las 7:17). Lo que pasaba: GitHub atrasa las corridas programadas de este repositorio **entre 4 y 7 horas** (diciembre de 2026: la de las 18:00 llegó entre
+las 21:40 y las 23:30; la segunda pasada de Saint Marino Dólar de las 08:00 llegó entre las 13:40 y las 14:50). Saint Marino Dólar salió SALTEADO a la noche el 22, el 23 y el
+24/12 (Yahoo todavía no tenía la rueda) y la lista real recién llegó a las 13:27, 14:33 y 14:29 del día siguiente.
+
+Qué cambió:
+- Workflow nuevo **`madrugada.yml`** («Repaso de madrugada»), cron `7 1,3,5,7,9 * * 2-6`: cinco pasadas por noche (22:07, 00:07, 02:07, 04:07 y 06:07 de Argentina si GitHub
+  las larga a horario; con el atraso de siempre, alguna cae entre la madrugada y las 7:00). Corre los cuatro sistemas con `--programado --repaso`, uno detrás de otro
+  (cada uno en su paso: si uno falla, los demás corren igual).
+- `--repaso` ahora existe en los cuatro (antes solo Saint Marino Dólar y Williams). Si la rueda que corresponde ya tiene lista, **no hace nada** (ni informe, ni salteo, ni
+  mail); si no la tiene (la de la tarde salió SALTEADO o GitHub no la corrió), la publica y la manda por mail con el aviso «Segunda pasada de madrugada»; si la fuente sigue
+  sin la rueda (feriado, o todavía no la publicó), no publica nada y lo intenta la pasada siguiente.
+- **Criterio para no duplicar mails**: toda corrida programada (la de la tarde y las de madrugada) mira primero si la rueda ya tiene lista programada
+  (`generar.rueda_ya_publicada`, por la fecha de los datos dentro de los últimos informes, no por la del archivo; los salteos no cuentan). Si ya la tiene, no la vuelve a
+  publicar ni a mandar. Una corrida manual no cuenta (pudo correr con otros parámetros), así que la programada sale igual. Williams cuenta como publicada solo si los tres
+  grupos están al día: si a la noche salió con Nueva York atrasada, la de madrugada la vuelve a mandar completa.
+- Se sacaron las segundas pasadas de las 08:00 (Saint Marino Dólar) y 08:30 (Williams): las reemplaza el repaso de madrugada. Los horarios de la tarde no cambian.
+- No cambia ninguna regla, filtro ni umbral de los sistemas.
+
+Riesgo que queda: el atraso de GitHub no se controla desde acá. Si un día atrasa más de lo habitual (a principios de diciembre llegó a 10-14 horas) o Yahoo tarda en publicar
+la rueda de Nueva York, puede que ninguna pasada caiga antes de las 7:30; la lista llega igual, más tarde, con la siguiente pasada. Cómo verlo: Actions → «Repaso de madrugada»
+(hora de cada corrida y, en el registro, «ya tiene lista» o «Segunda pasada: …» con el motivo).
+
 ## Seguridad: qué es público y qué no
 - **Público**: el código (reglas y umbrales incluidos), el calendario de corridas, y los archivos cifrados de `docs/data`
   (fecha, hora y nombre de archivo se ven; el contenido no).
@@ -359,7 +383,7 @@ Lo mismo que SAN MARINO (listado 1 «a punto de cruzar», listado 2 «despegó»
 - **Valores de fábrica**: los mismos de San Marino (MACD 12/26/9, 2 ruedas, 0,5%, listado 2 de 0,15% / 3 ruedas / Vortex de 14), pero se guardan aparte (`parametros_macd_dolar.json`). **No se recalibraron** para gráficos en dólares, que son menos
   volátiles que los de CEDEARs en pesos: con el 0,5% el 25/11/2026 había 71 papeles «a punto de cruzar» de 267 evaluados. Se ajusta desde la página.
 - **Calendario**: la rueda esperada se calcula con la hora de **Nueva York** (con su horario de verano, `fuente_ny.hora_ny`): día hábil desde las 16:30 → la de hoy; en cualquier otro momento (madrugada, rueda en curso, fin de semana) → la última rueda hábil anterior, con aviso de atraso (desde el 15/12/2026; antes, con la rueda en curso se salteaba). No hay calendario
-  de feriados de EE.UU.: se detecta porque Yahoo no trae la rueda del día (el 26/11/2026, Acción de Gracias, el informe quedó en la rueda del 25). Cron: lunes a viernes 21:30 UTC (siempre después del cierre) y GitHub lo atrasa como al resto. **Segunda pasada** (17/12/2026): martes a sábado 11:00 UTC (08:00 en Argentina, antes de la apertura) con `--programado --repaso`. Si la rueda del día hábil anterior todavía no tiene informe (mira la fecha de los datos dentro de los últimos informes, no la del archivo), la publica con un aviso; si ya lo tiene, o Yahoo sigue sin la rueda, no hace nada (ni informe, ni salteo, ni mail). Por qué: el 16/12/2026 la corrida de la noche (20:54 en Nueva York) salió SALTEADO porque Yahoo todavía no tenía la rueda del día para ninguno de los 268 papeles, y sí la tenía a las 05:07 del día siguiente (el 15/12 pasó algo parecido a la madrugada). No es el caso de la corrida atrasada con la rueda en curso que arregló el PR 8: acá la corrida llegó a tiempo y faltaba el dato.
+  de feriados de EE.UU.: se detecta porque Yahoo no trae la rueda del día (el 26/11/2026, Acción de Gracias, el informe quedó en la rueda del 25). Cron: lunes a viernes 21:30 UTC (siempre después del cierre) y GitHub lo atrasa como al resto. **Segunda pasada** (17/12/2026; desde el 28/12/2026 la hace el «Repaso de madrugada», varias veces por noche, ver «Cómo funciona el horario») con `--programado --repaso`. Si la rueda del día hábil anterior todavía no tiene informe (mira la fecha de los datos dentro de los últimos informes, no la del archivo), la publica con un aviso; si ya lo tiene, o Yahoo sigue sin la rueda, no hace nada (ni informe, ni salteo, ni mail). Por qué: el 16/12/2026 la corrida de la noche (20:54 en Nueva York) salió SALTEADO porque Yahoo todavía no tenía la rueda del día para ninguno de los 268 papeles, y sí la tenía a las 05:07 del día siguiente (el 15/12 pasó algo parecido a la madrugada). No es el caso de la corrida atrasada con la rueda en curso que arregló el PR 8: acá la corrida llegó a tiempo y faltaba el dato.
 - **Listado 3 «en curso» (seguimiento, 10/12/2026)**: el dueño notó que los papeles desaparecían de la pantalla apenas cumplían el objetivo: salen del listado 1 al cruzar y, si no pasan el listado 2 (cruce de hace 3 ruedas o
   menos, separación de 0,15% o menos, histograma abriéndose y Vortex), no figuran en ninguna lista aunque el MACD siga por encima de la señal. El listado 3 (`macd.listado3`) los mantiene a la vista: todo CEDEAR con el MACD **por encima
   de la señal y con el cruce hacia arriba a la vista** en el histórico, sin tope de ruedas, de separación ni de Vortex (se muestra, no filtra). **Sale cuando el MACD vuelve a cruzar hacia abajo** (histograma ≤ 0), la misma salida del backtest
@@ -403,8 +427,8 @@ drawdown −68,5%, 13 días de duración media. **Sin costos habría dado +0,4%*
   porque el informe trae los máximos y mínimos de las últimas 40 ruedas y los últimos 16 cierres de cada papel (`config_osciladores.json` → `pantalla_williams`). Lo que se elige queda guardado en ese dispositivo
   y no cambia la corrida automática, que usa los de fábrica (`config_osciladores.json` → `williams_r`, los mismos de las fichas). Filtros: grupo, zona y búsqueda por ticker o empresa.
 - **Corridas**: a demanda con «Correr ahora», que corre **con el período y los límites que estén cargados en la página** (entradas `periodo`, `sobrecompra`, `sobreventa` del workflow;
-  vacías = las de fábrica; no se guardan), y automática de lunes a viernes a las 22:15 UTC (19:15 en Argentina), con BYMA y Nueva York cerrados, más una segunda pasada a las 08:30
-  por si a la noche Yahoo no tenía la rueda. Si ningún grupo tiene la rueda que corresponde (feriado) o Yahoo no devuelve datos, **saltea y lo avisa**. Si un grupo está al día y otro no, publica con un aviso.
+  vacías = las de fábrica; no se guardan), y automática de lunes a viernes a las 22:15 UTC (19:15 en Argentina), con BYMA y Nueva York cerrados, más la segunda pasada del «Repaso de madrugada»
+  (varias por noche, ver «Cómo funciona el horario») por si a la noche Yahoo no tenía la rueda. Si ningún grupo tiene la rueda que corresponde (feriado) o Yahoo no devuelve datos, **saltea y lo avisa**. Si un grupo está al día y otro no, publica con un aviso.
 - Copia en claro por mail (asunto «Caídas BYMA | Williams | AAAA-MM-DD»): los papeles **operables** en sobreventa y sobrecompra de cada grupo, con los valores de la corrida, y el listado «Doble pico Williams» operable; los no operables van contados y nombrados al pie de cada lista, con el motivo. El adjunto va sin las series de precios.
 - **Solo lo operable** (pedido del 27/12/2026): el 26/12 el mail traía 16 Doble pico en CEDEARs en pesos, casi todos con volumen mínimo, y 14 en dólares con lo operado en 0
   (esa corrida fue antes de que se fusionara el PR 13, que pasó a medir la última rueda cerrada). Desde ahora cada fila trae `operable` y, si no lo es, `no_operable`

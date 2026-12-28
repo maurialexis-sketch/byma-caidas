@@ -382,6 +382,35 @@ class TestMain(unittest.TestCase):
             self.assertIn("Parámetros inválidos", str(c.exception))
         self.assertEqual(self.guardados, []); self.assertFalse(os.path.exists(self.pfile))
 
+    MIERCOLES_MADRUGADA = datetime(2026, 10, 14, 4, 7, tzinfo=AR)                               # pasada de madrugada: esperada = martes 13
+
+    def test_pasada_de_madrugada_publica_la_rueda_anterior_si_todavia_no_tiene_lista(self):
+        with mock.patch.object(gi, "rueda_ya_publicada", lambda esperada, key, funcion="informe", carpeta=None, revisar=6: False):
+            self.correr(["--programado", "--repaso"], ahora=self.MIERCOLES_MADRUGADA)
+        fn, r, etiqueta = self.guardados[0]
+        self.assertEqual(fn, "informe"); self.assertIsNone(etiqueta); self.assertFalse(r.get("salteado")); self.assertEqual(r["fecha_datos"], "2026-10-13")
+        self.assertTrue(any("Segunda pasada de madrugada" in x and "13/10/2026" in x for x in r["avisos"]))
+        self.assertFalse(any("llegó con atraso" in x for x in r["avisos"]))
+
+    def test_pasada_de_madrugada_no_hace_nada_si_la_rueda_ya_tiene_lista(self):
+        pedidas = []
+        def ya(esperada, key, funcion="informe", carpeta=None, revisar=6):
+            pedidas.append((esperada, funcion)); return True
+        with mock.patch.object(gi, "rueda_ya_publicada", ya), mock.patch.object(gi.conector, "universo", side_effect=AssertionError("no tiene que bajar nada")):
+            self.correr(["--programado", "--repaso"], ahora=self.MIERCOLES_MADRUGADA)
+        self.assertEqual(pedidas, [(date(2026, 10, 13), "informe")]); self.assertEqual(self.guardados, [])
+
+    def test_pasada_de_madrugada_sin_la_rueda_no_publica_ni_saltea(self):
+        with mock.patch.object(gi, "rueda_ya_publicada", lambda esperada, key, funcion="informe", carpeta=None, revisar=6: False):
+            self.correr(["--programado", "--repaso"], ahora=datetime(2026, 10, 15, 4, 7, tzinfo=AR))      # esperada = miércoles 14, los datos llegan al martes 13
+            self.correr(["--programado", "--repaso"], ahora=self.MIERCOLES_MADRUGADA, error_universo=RuntimeError("BYMA caído"))
+        self.assertEqual(self.guardados, []); self.assertFalse(os.path.exists(self.pfile))
+
+    def test_la_corrida_de_la_tarde_no_repite_una_rueda_que_ya_tiene_lista(self):
+        with mock.patch.object(gi, "rueda_ya_publicada", lambda esperada, key, funcion="informe", carpeta=None, revisar=6: esperada == date(2026, 10, 13)):
+            self.correr(["--programado"])
+        self.assertEqual(self.guardados, [])
+
     def test_si_se_pide_un_cambio_pero_la_corrida_se_saltea_no_se_guarda(self):
         self.correr(["--programado", "--rb", "3"], ahora=datetime(2026, 10, 14, 18, 0, tzinfo=AR))
         self.assertEqual(self.guardados[0][2], "SALTEADO"); self.assertFalse(os.path.exists(self.pfile))

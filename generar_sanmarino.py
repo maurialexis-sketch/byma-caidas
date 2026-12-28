@@ -6,6 +6,8 @@ Funciona igual que el informe de candidatos: parámetros editables que quedan gu
 
     python generar_sanmarino.py                      CLAVE_ACCESO en el entorno (en GitHub: un "secret")
     python generar_sanmarino.py --programado         corrida automática: si hoy no hubo rueda o faltan datos, saltea y avisa (no falla)
+    python generar_sanmarino.py --programado --repaso  pasada de madrugada (Repaso de madrugada): publica la rueda anterior SOLO si todavía no tiene lista
+                                                     (si ya la tiene, o BYMA sigue sin la rueda, no hace nada: ni informe, ni salteo, ni mail)
     python generar_sanmarino.py --dist 0,8 --dias 3  cambia parámetros (quedan guardados en parametros_macd.json)
     python generar_sanmarino.py --cache c.json       guarda/usa el histórico bajado (desarrollo local)
     python generar_sanmarino.py --solo-claro r.json  escribe el resultado SIN cifrar y no publica (desarrollo local)
@@ -79,6 +81,7 @@ def main():
     ap.add_argument("--solo-claro", metavar="ARCHIVO", help="escribe el resultado sin cifrar y no publica (desarrollo local)")
     ap.add_argument("--hoy", metavar="AAAA-MM-DD", help="solo desarrollo: fija la fecha de corte (se descartan las velas desde ese día)")
     ap.add_argument("--programado", action="store_true", help="corrida automática: si hoy no hubo rueda o faltan datos, la saltea y lo avisa (no falla)")
+    ap.add_argument("--repaso", action="store_true", help="con --programado: pasada de madrugada; publica la rueda anterior solo si todavía no tiene lista, si no, no hace nada")
     ap.add_argument("--parametros", default=pm.ARCHIVO, help="archivo donde quedan guardados los parámetros editables")
     for c, ayuda in (("rapido", "período de la EMA rápida"), ("lento", "período de la EMA lenta"), ("senal", "período de la señal"), ("dias", "ruedas con el histograma subiendo"),
                      ("dist", "distancia máxima a la señal, en %% del precio"), ("bajo-cero", "1 = exigir MACD bajo cero, 0 = no"), ("piso", "piso de liquidez para «operable», en millones de $"),
@@ -103,8 +106,12 @@ def main():
     textos_cambios = [f"{pm.POR_CLAVE[c]['nombre']}: {v0:g} → {v1:g}" for c, (v0, v1) in cambios.items()]
     gb.log("Parámetros: " + ", ".join(f"{c}={v:g}" for c, v in valores.items()) + (" (cambiados en esta corrida: " + "; ".join(textos_cambios) + ")" if cambios else " (los guardados)"))
     origen = "programada" if a.programado else "manual"
+    repaso = a.programado and a.repaso
 
     def publicar_salteo(motivo, rel, ref=None, datos=None):
+        if repaso:                                                    # la pasada de madrugada nunca publica salteos: si no puede, no hace nada
+            gb.log("Segunda pasada: " + motivo + " No se publica nada en la segunda pasada.")
+            return
         out = armar_salteado(motivo, rel, guardados, ref, datos)      # un salteo no aplica ni guarda lo que se pidió en esta corrida
         anotar("SALTEADO: " + motivo)
         if a.solo_claro:
@@ -126,6 +133,11 @@ def main():
         gb.log(f"AVISO: {ex}; se usa el reloj del servidor.")
     corte = date.fromisoformat(a.hoy) if a.hoy else gi.corte_de_datos(rel.ahora())
     gb.log(f"Hora de mercado: {rel.ahora().isoformat(timespec='seconds')} — {rel.fuente}. Se usan velas anteriores al {corte}.")
+    if a.programado and not a.solo_claro:                             # la de la tarde y la de madrugada: una rueda que ya tiene lista no se vuelve a publicar ni a mandar
+        esperada = gi.rueda_esperada(rel.ahora())
+        if gi.rueda_ya_publicada(esperada, generar.derivar(contrasena, generar.cargar_meta()), funcion="sanmarino"):
+            gb.log(f"{'Segunda pasada' if repaso else 'Corrida programada'}: la rueda del {esperada:%d/%m/%Y} ya tiene lista. No se hace nada.")
+            return
 
     try:
         especies = conector.universo()
@@ -140,7 +152,9 @@ def main():
     ahora = rel.ahora()
     avisos, datos = [], {}
     avisos += gi.avisos_de_fuente(datos)
-    if a.programado:
+    if repaso:
+        avisos += gi.aviso_de_repaso(ahora)
+    elif a.programado:
         avisos += gi.aviso_de_atraso(ahora)
     if not a.hoy and gi.sesion_cerrada(ahora) and conector.FUENTE != "respaldo":   # con la fuente de respaldo no hay panel de BYMA con qué armar la vela de hoy
         try:
