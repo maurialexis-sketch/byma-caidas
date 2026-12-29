@@ -133,7 +133,8 @@ def _conteo_williams(x):
     lineas = []
     if x.get("atrasada"):
         lineas.append(f"ATENCIÓN: esta sección usa la rueda del {_fecha_dm(x.get('fecha'))}, no la del {_fecha_dm(x.get('rueda_esperada'))} que correspondía "
-                      "(Yahoo todavía no la tenía). No la compares con las secciones que están en otra rueda.")
+                      + ("(ni Yahoo ni data912 la tenían)" if x.get("moneda") == "ARS" else "(Yahoo todavía no la tenía)")
+                      + ". No la compares con las secciones que están en otra rueda.")
     if "pedidos" in x:
         sr, sd = x.get("sin_respuesta") or [], x.get("sin_datos") or []
         lineas.append(f"Analizados: {x.get('con_datos', 0)} de {x['pedidos']} pedidos. Sin datos: {len(sr) + len(sd)} "
