@@ -92,7 +92,7 @@ class Fila(unittest.TestCase):
 
 class Corrida(unittest.TestCase):
     """De punta a punta con datos falsos: lista de BYMA, Yahoo .BA y Nueva York simulados."""
-    def correr(self, ahora, args, fin_ar, fin_ny, yahoo_falla=()):
+    def correr(self, ahora, args, fin_ar, fin_ny, yahoo_falla=(), fin_912=None, desde_912=None):
         self.d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.d)
         salida = os.path.join(self.d, "r.json")
         especies = {"GGAL": "accion", "YPFD": "accion", "AAPL": "cedear", "KO": "cedear"}
@@ -103,8 +103,19 @@ class Corrida(unittest.TestCase):
                 raise gw.fr.requests.ConnectionError("x")
             k = sorted(especies).index(t)
             return [{"date": str(datetime.fromtimestamp(b["t"], AR).date()), **{c: b[c] for c in "ohlcv"}} for b in velas_hasta(onda(60, fase=k), fin_ar)]
+
+        def d912(t, tipo):                                                   # data912 con la misma serie que Yahoo, pero hasta 'fin_912' (None = no tiene el papel)
+            self.pedidos_912.append((t, tipo))
+            if fin_912 is None:
+                return []
+            k = sorted(especies).index(t)
+            filas = [{"date": str(datetime.fromtimestamp(b["t"], AR).date()), **{c: b[c] for c in "ohlcv"}}
+                     for b in velas_hasta(onda(60 + (fin_912 - fin_ar).days, fase=k), fin_912)]
+            return [f for f in filas if desde_912 is None or f["date"] >= desde_912.isoformat()]
+        self.pedidos_912 = []
         patches = [mock.patch.object(gw.reloj, "Reloj", lambda: RelojFalso(ahora)), mock.patch.object(gw.conector, "universo", lambda: dict(especies)),
-                   mock.patch.object(gw.fr, "_yahoo", yahoo), mock.patch.object(gw.ny, "universo", lambda ruta=None: items),
+                   mock.patch.object(gw.fr, "_yahoo", yahoo), mock.patch.object(gw.fr, "historico_data912", d912),
+                   mock.patch.object(gw.ny, "universo", lambda ruta=None: items),
                    mock.patch.object(gw.ny, "get_daily_ohlc", lambda t, d=400, c=None: velas_hasta(onda(60, fase=3 if t == "MSFT" else 5), fin_ny)),
                    mock.patch.object(gw.ny, "liquidez_cedears", lambda it: {"MSFT": {"monto_dia": 45000.0, "volumen_dia": 10, "linea": "MSFTD"}}),
                    mock.patch.object(gw, "anotar", lambda t, n="warning": None), mock.patch.object(gw.correo, "enviar", lambda out, log=print: False),
@@ -159,6 +170,30 @@ class Corrida(unittest.TestCase):
     def test_repaso_sin_la_rueda_no_publica_nada(self):
         ahora = datetime(2025, 3, 11, 8, 30, tzinfo=AR)                  # martes 08:30: esperada = lunes 10
         self.assertIsNone(self.correr(ahora, ["--programado", "--repaso"], date(2025, 3, 7), date(2025, 3, 7)))
+
+    def test_yahoo_atrasado_en_pesos_se_completa_con_data912(self):
+        # El 29/12/2026: Yahoo .BA no tenía la rueda del 28/12 en ningún papel en pesos (data912 y BYMA sí). El repaso tiene que salir con la rueda que corresponde.
+        ahora = datetime(2025, 3, 11, 5, 15, tzinfo=AR)                  # martes 05:15: esperada = lunes 10
+        r = self.correr(ahora, ["--programado", "--repaso"], date(2025, 3, 7), date(2025, 3, 10), fin_912=date(2025, 3, 10))
+        for g in ("accion", "cedear"):
+            self.assertEqual(r["grupos"][g]["fecha"], "2025-03-10", g); self.assertFalse(r["grupos"][g]["atrasada"], g)
+            self.assertEqual(r["grupos"][g]["fechas"][-1], "2025-03-10")
+        self.assertEqual(r["datos"]["completadas_data912"], {"accion": 2, "cedear": 2})
+        self.assertTrue(any("data912" in a and "completaron" in a for a in r["avisos"]), r["avisos"])
+        self.assertFalse(any("ni Yahoo ni data912" in a for a in r["avisos"]), r["avisos"])
+        self.assertEqual(sorted(t for t, _ in self.pedidos_912), ["AAPL", "GGAL", "KO", "YPFD"])   # solo los papeles en pesos; Nueva York no va a data912
+
+    def test_yahoo_al_dia_no_pide_a_data912(self):
+        ahora = datetime(2025, 3, 7, 20, 0, tzinfo=AR)
+        r = self.correr(ahora, [], date(2025, 3, 7), date(2025, 3, 7), fin_912=date(2025, 3, 7))
+        self.assertEqual(self.pedidos_912, []); self.assertEqual(r["datos"]["completadas_data912"], {"accion": 0, "cedear": 0})
+
+    def test_data912_con_hueco_no_completa(self):
+        ahora = datetime(2025, 3, 11, 5, 15, tzinfo=AR)
+        r = self.correr(ahora, ["--programado", "--repaso"], date(2025, 3, 7), date(2025, 3, 10), fin_912=date(2025, 3, 10), desde_912=date(2025, 3, 10))
+        for g in ("accion", "cedear"):                                       # data912 no tiene la última rueda de Yahoo: quedaría un hueco, se deja como estaba (atrasada)
+            self.assertEqual(r["grupos"][g]["fecha"], "2025-03-07"); self.assertTrue(r["grupos"][g]["atrasada"])
+        self.assertTrue(any("ni Yahoo ni data912" in a for a in r["avisos"]), r["avisos"])
 
     def test_yahoo_que_no_responde(self):
         ahora = datetime(2025, 3, 7, 20, 0, tzinfo=AR)
@@ -238,6 +273,34 @@ class SegundaPasada(unittest.TestCase):
         self.assertFalse(gw.ya_publicada(esp, key, carpeta=d))           # Nueva York venía atrasada: la segunda pasada vuelve a correr
         gw.generar.guardar("williams", informe("2025-03-10", "08:30"), key, carpeta=d)
         self.assertTrue(gw.ya_publicada(esp, key, carpeta=d))
+
+    def test_ya_publicada_con_pesos_atrasados_vuelve_a_correr(self):
+        # Lo del 29/12/2026: la corrida de la noche salió con Nueva York al día y los dos grupos en pesos atrasados. El repaso la tiene que rehacer.
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        key = gw.generar.derivar("una-clave-de-prueba-bien-larga", gw.generar.cargar_meta(d))
+        esp = {"accion": date(2025, 3, 10), "cedear": date(2025, 3, 10), "cedear_ny": date(2025, 3, 10)}
+        gw.generar.guardar("williams", {"funcion": "williams", "contexto": {"hora_mercado": "2025-03-11T01:15:00-03:00"},
+                                        "grupos": {"accion": {"fecha": "2025-03-07"}, "cedear": {"fecha": "2025-03-07"}, "cedear_ny": {"fecha": "2025-03-10"}}}, key, carpeta=d)
+        self.assertFalse(gw.ya_publicada(esp, key, carpeta=d))
+
+    def test_data912_que_no_responde_corta_a_tiempo(self):
+        llamadas = []
+        def caido(t, tipo):
+            llamadas.append(t); return None
+        filas = [{"date": "2025-03-07", "o": 1, "h": 1, "l": 1, "c": 1, "v": 1}]
+        with mock.patch.object(gw.fr, "historico_data912", caido), mock.patch.dict(gw.COMPLETADAS, {"accion": 0, "cedear": 0, "fallas_data912": 0}):
+            for i in range(gw.TOPE_FALLAS_912 + 10):
+                self.assertEqual(gw.completar_pesos(f"X{i}", "accion", filas, date(2025, 3, 10)), filas)
+            self.assertEqual(len(llamadas), gw.TOPE_FALLAS_912)
+            self.assertTrue(any("no respondió" in a for a in gw.avisos_completadas({"accion": date(2025, 3, 10)})))
+
+    def test_la_vela_de_una_rueda_en_curso_no_tapa_la_que_falta(self):
+        filas = [{"date": d, "o": 1, "h": 1, "l": 1, "c": 1, "v": 1} for d in ("2025-03-06", "2025-03-07", "2025-03-11")]   # falta el lunes 10; la del 11 es la rueda en curso
+        extra = [{"date": d, "o": 2, "h": 2, "l": 2, "c": 2, "v": 2} for d in ("2025-03-07", "2025-03-10", "2025-03-11")]
+        with mock.patch.object(gw.fr, "historico_data912", lambda t, tipo: extra), mock.patch.dict(gw.COMPLETADAS, {"accion": 0, "cedear": 0, "fallas_data912": 0}):
+            out = gw.completar_pesos("X", "cedear", filas, date(2025, 3, 10))
+        self.assertEqual([f["date"] for f in out], ["2025-03-06", "2025-03-07", "2025-03-10", "2025-03-11"])
+        self.assertEqual(out[1]["c"], 1); self.assertEqual(out[2]["c"], 2); self.assertEqual(out[3]["c"], 1)   # no pisa velas de Yahoo
 
     def test_una_manual_no_cuenta_como_publicada(self):
         d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)

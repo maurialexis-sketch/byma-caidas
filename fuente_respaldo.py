@@ -126,6 +126,35 @@ def _yahoo(ticker, dias):
     raise requests.ConnectionError(f"{ticker}: Yahoo Finance no respondió")
 
 
+def historico_data912(ticker, tipo):
+    """Filas {date, o, h, l, c, v} del histórico de data912 de un papel en pesos ('accion' o 'cedear'): lista vacía si data912 no lo tiene, None si no respondió.
+    Se usa solo para COMPLETAR la serie de Yahoo (completar_con_data912): una falla no corta nada."""
+    try:
+        filas = _get(RUTA_HISTORICO[tipo] + requests.utils.quote(ticker))
+    except (requests.RequestException, ValueError, KeyError):
+        return None
+    return filas if isinstance(filas, list) else []                 # data912 sin ese papel contesta 200 con {"Error": ...}
+
+
+def completar_con_data912(filas, extra, hasta):
+    """Las filas de Yahoo (.BA) con las ruedas que le faltan al FINAL, tomadas de data912 ('extra'), hasta la fecha 'hasta' (iso, inclusive).
+    Yahoo a veces tarda días en cargar la rueda de BYMA (el 29/12/2026 a la madrugada todavía no tenía la del 28/12 en ningún papel en pesos; data912 y BYMA sí).
+    Nunca reemplaza una vela de Yahoo. Solo completa si data912 también tiene la última rueda de Yahoo (que no quede un hueco entre las dos fuentes).
+    Devuelve (filas, cuántas ruedas se agregaron)."""
+    if not filas or not extra:
+        return filas, 0
+    fin = max(f["date"] for f in filas)
+    de_912 = {}
+    for x in extra:
+        d = x.get("date") if isinstance(x, dict) else None
+        if isinstance(d, str):
+            de_912[d] = x
+    if fin not in de_912:
+        return filas, 0
+    agregadas = [{k: de_912[d][k] for k in ("date", "o", "h", "l", "c", "v") if k in de_912[d]} for d in sorted(de_912) if fin < d <= hasta]
+    return (sorted(filas + agregadas, key=lambda f: f["date"]), len(agregadas)) if agregadas else (filas, 0)
+
+
 def get_daily_ohlc(ticker, dias=400, corte_ts=None):
     """Velas diarias del papel (en pesos): de data912 si lo tiene; si no, de Yahoo Finance. Lista vacía si ninguna lo tiene; si no responde ninguna, la excepción sale."""
     tipo = TIPOS.get(ticker)

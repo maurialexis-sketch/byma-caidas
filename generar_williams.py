@@ -22,7 +22,7 @@ Segundo listado, «Doble pico Williams» (doble_pico): la figura de dos mínimos
     python generar_williams.py --cache c.json       guarda/usa el histórico bajado (desarrollo local)
     python generar_williams.py --solo-claro r.json  escribe el resultado SIN cifrar y no publica (desarrollo local)
 """
-import argparse, json, os, sys, time
+import argparse, json, os, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 
@@ -281,8 +281,54 @@ def resumenes(filas, pedidos, fallidos, sin_datos, esp):
             for g in GRUPOS}
 
 
-def bajar(pedidos, cache=None):
-    """{(grupo, ticker): velas} con pedidos en paralelo y un segundo pase de a uno para los que fallaron; también la lista de los que no respondieron."""
+TOPE_FALLAS_912 = 20          # si data912 no responde esta cantidad de veces en una corrida, no se le pide más (la corrida sigue con Yahoo solo)
+COMPLETADAS = {"accion": 0, "cedear": 0, "fallas_data912": 0}     # papeles en pesos cuya serie de Yahoo se completó con data912 en esta corrida
+_candado = threading.Lock()
+
+
+def completar_pesos(ticker, grupo, filas, esperada):
+    """Serie de Yahoo (.BA) de un papel en pesos con las ruedas que le faltan hasta la 'esperada', tomadas de data912 (fr.completar_con_data912).
+    Solo se pide a data912 si a Yahoo le falta la rueda esperada; nunca pisa una vela de Yahoo. Un papel que Yahoo no tiene sigue sin datos (no cambia el universo)."""
+    if not filas or esperada is None:
+        return filas
+    hasta = esperada.isoformat()
+    base, despues = [f for f in filas if f["date"] <= hasta], [f for f in filas if f["date"] > hasta]     # 'despues': la vela de una rueda en curso (la saca el corte)
+    if not base or max(f["date"] for f in base) >= hasta:
+        return filas
+    with _candado:
+        if COMPLETADAS["fallas_data912"] >= TOPE_FALLAS_912:
+            return filas
+    extra = fr.historico_data912(ticker, grupo)
+    if extra is None:
+        with _candado:
+            COMPLETADAS["fallas_data912"] += 1
+        return filas
+    base, n = fr.completar_con_data912(base, extra, hasta)
+    if not n:
+        return filas
+    with _candado:
+        COMPLETADAS[grupo] += 1
+    return base + despues
+
+
+def avisos_completadas(esp):
+    """Avisos (texto) de los grupos en pesos que se completaron con data912 en esta corrida."""
+    out = []
+    for g in ("accion", "cedear"):
+        if COMPLETADAS[g] and esp.get(g):
+            out.append(f"{GRUPOS[g]['nombre']}: a {COMPLETADAS[g]} papeles Yahoo les faltaban las últimas ruedas (hasta la del {esp[g]:%d/%m/%Y}); se completaron con data912, "
+                       "otra fuente gratuita (sus cierres coinciden con los de Yahoo con ~0,1% de diferencia mediana).")
+    if COMPLETADAS["fallas_data912"] >= TOPE_FALLAS_912:
+        out.append(f"data912 no respondió {COMPLETADAS['fallas_data912']} veces: no se completaron con ella los papeles en pesos que le faltaban a Yahoo.")
+    return out
+
+
+def bajar(pedidos, cache=None, esperada=None):
+    """{(grupo, ticker): velas} con pedidos en paralelo y un segundo pase de a uno para los que fallaron; también la lista de los que no respondieron.
+    Con 'esperada' ({grupo: fecha}), a la serie de Yahoo de un papel en pesos que no llega a esa rueda se le agregan las que faltan de data912 (completar_pesos)."""
+    esperada = esperada or {}
+    with _candado:
+        COMPLETADAS.update({"accion": 0, "cedear": 0, "fallas_data912": 0})
     if cache and os.path.exists(cache):
         with open(cache, encoding="utf-8") as f:
             c = json.load(f)
@@ -294,7 +340,7 @@ def bajar(pedidos, cache=None):
         try:
             if g == "cedear_ny":
                 return ny.get_daily_ohlc(t, DIAS)
-            return fr._velas(fr._yahoo(t, DIAS), DIAS, None)
+            return fr._velas(completar_pesos(t, g, fr._yahoo(t, DIAS), esperada.get(g)), DIAS, None)
         except Exception as e:
             return e
     t0 = time.time()
@@ -304,6 +350,9 @@ def bajar(pedidos, cache=None):
     barras = {p: r for p, r in zip(pedidos, res) if not isinstance(r, Exception) and r}
     fallidos = [p for p, r in zip(pedidos, res) if isinstance(r, Exception)]
     gb.log(f"Yahoo Finance: {len(barras)} papeles con datos, {len(fallidos)} sin respuesta, {len(pedidos) - len(barras) - len(fallidos)} que Yahoo no tiene, {time.time() - t0:.0f} s.")
+    if any(COMPLETADAS.values()):
+        gb.log(f"Completados con data912 (a Yahoo le faltaba la última rueda): {COMPLETADAS['accion']} acciones y {COMPLETADAS['cedear']} CEDEARs en pesos; "
+               f"data912 no respondió {COMPLETADAS['fallas_data912']} veces.")
     if cache:
         with open(cache, "w", encoding="utf-8") as f:
             json.dump({"barras": {f"{g}|{t}": v for (g, t), v in barras.items()}, "fallidos": fallidos}, f)
@@ -449,7 +498,10 @@ def main():
     items_ny = ny.universo()
     pedidos = [(tipo, t) for t, tipo in sorted(especies.items())] + [("cedear_ny", e["yahoo"]) for e in items_ny]
     gb.log(f"Universo: {sum(1 for g, _ in pedidos if g == 'accion')} acciones y {sum(1 for g, _ in pedidos if g == 'cedear')} CEDEARs en pesos, {len(items_ny)} CEDEARs en dólares.")
-    barras, fallidos = bajar(pedidos, a.cache)
+    barras, fallidos = bajar(pedidos, a.cache, esp)
+    if not a.cache:
+        avisos += avisos_completadas(esp)
+        datos["completadas_data912"] = {g: COMPLETADAS[g] for g in ("accion", "cedear")}
 
     liq = ny.liquidez_cedears(items_ny)
     nombre = {e["yahoo"]: e["nombre"] for e in items_ny}
@@ -483,7 +535,8 @@ def main():
     universo = {"pedidos": len(pedidos), "con_datos": len(filas), "sin_respuesta": [t for _, t in fallidos], "sin_datos_en_yahoo": sorted(t for _, t in sin_datos)}
     for g, x in grupos.items():
         if x["fecha"] and esp.get(g) and date.fromisoformat(x["fecha"]) < esp[g]:
-            avisos.append(f"{x['nombre']}: los datos llegan hasta la rueda del {date.fromisoformat(x['fecha']):%d/%m/%Y}; Yahoo todavía no tenía la del {esp[g]:%d/%m/%Y}.")
+            quien = "ni Yahoo ni data912 tenían todavía" if g in ("accion", "cedear") else "Yahoo todavía no tenía"
+            avisos.append(f"{x['nombre']}: los datos llegan hasta la rueda del {date.fromisoformat(x['fecha']):%d/%m/%Y}; {quien} la del {esp[g]:%d/%m/%Y}.")
     if fallidos:
         avisos.append(f"Yahoo Finance no respondió para {len(fallidos)} papeles: no están en la lista.")
 

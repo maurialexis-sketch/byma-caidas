@@ -50,6 +50,30 @@ class UniversoYLineas(unittest.TestCase):
                 fr.universo()
 
 
+class CompletarConData912(unittest.TestCase):
+    def test_agrega_las_que_faltan_al_final_sin_pisar(self):
+        yahoo = [fila("2026-12-23", 10), fila("2026-12-24", 11)]
+        d912 = [fila("2026-12-23", 99), fila("2026-12-24", 98), fila("2026-12-28", 12), fila("2026-12-29", 13)]
+        filas, n = fr.completar_con_data912(yahoo, d912, "2026-12-28")
+        self.assertEqual(n, 1)
+        self.assertEqual([(f["date"], f["c"]) for f in filas], [("2026-12-23", 10), ("2026-12-24", 11), ("2026-12-28", 12)])   # hasta la rueda pedida, sin pisar Yahoo
+
+    def test_sin_la_ultima_de_yahoo_no_completa(self):
+        yahoo = [fila("2026-12-23", 10), fila("2026-12-24", 11)]
+        self.assertEqual(fr.completar_con_data912(yahoo, [fila("2026-12-28", 12)], "2026-12-28"), (yahoo, 0))    # quedaría un hueco entre las dos fuentes
+        self.assertEqual(fr.completar_con_data912(yahoo, [], "2026-12-28"), (yahoo, 0))
+        self.assertEqual(fr.completar_con_data912([], [fila("2026-12-28", 12)], "2026-12-28"), ([], 0))         # un papel que Yahoo no tiene sigue sin datos
+        self.assertEqual(fr.completar_con_data912(yahoo, [{"x": 1}, "basura", fila("2026-12-24", 1)], "2026-12-28"), (yahoo, 0))
+
+    def test_historico_data912(self):
+        with mock.patch.object(fr, "_get", return_value=[fila("2026-12-28", 5)]):
+            self.assertEqual(fr.historico_data912("GGAL", "accion")[0]["c"], 5)
+        with mock.patch.object(fr, "_get", return_value={"Error": "x"}):
+            self.assertEqual(fr.historico_data912("GGAL", "accion"), [])
+        with mock.patch.object(fr, "_get", side_effect=requests.ConnectionError("x")):
+            self.assertIsNone(fr.historico_data912("GGAL", "accion"))                                      # no respondió (cuenta para dejar de pedirle)
+
+
 class Velas(unittest.TestCase):
     def test_formato_igual_al_de_byma_medianoche_argentina(self):
         v = fr._velas([fila("2026-11-17", 100, 50, o=99, h=101, l=98)], 400, None)
