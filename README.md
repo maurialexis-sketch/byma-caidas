@@ -1,12 +1,11 @@
 # Caídas BYMA en GitHub (Actions + Pages)
 
-Corre solo en GitHub, sin tu PC: un trabajo programado calcula las caídas acumuladas del panel líder de BYMA
-(en pesos, monto > 1.000 M), **cifra** el informe con tu clave y lo publica en una página que abrís desde el celular
-y podés instalar como app.
+Corre solo en GitHub, sin tu PC: trabajos programados arman los informes de CANDIDATOS, SAN MARINO, SAINT MARINO DÓLAR y WILLIAMS,
+**cifran** cada informe con tu clave y lo publican en una página que abrís desde el celular y podés instalar como app.
 
-- **COMPRA 12:00**: caída ≥3,5% en 2 días, ≥5% en 3, ≥7% en 4 (contra el cierre previo a la ventana), con tendencia,
-  distancia al soporte y semáforo VERDE / AMARILLO / ROJO (verdes primero, con el conteo de cada color).
-- **VENTA 15:50**: gancho listo (`caidas.funcion_venta` y `caidas.VENTA_DEFINIDA`). Mientras no esté definida no genera nada.
+- **Pantallas COMPRA 12:00 y VENTA 15:50: quitadas el 30/12/2026** a pedido del dueño (eran la estrategia de caídas del panel líder, que ya no usaba).
+  Se borraron el workflow `caidas.yml` (las corridas de las 12:00 y las 15:50), `caidas.py` y las dos pestañas de la página. `generar.py` se queda:
+  sus funciones de cifrado, guardado e índice las usan todos los informes. Los informes viejos de compra siguen en `docs/data` (cifrados) como historial; la página ya no los muestra.
 - **Hora de mercado**: `reloj.py` toma la mediana de Cloudflare, Google, Microsoft y BYMA. No usa el reloj del servidor.
 - **Historial**: cada informe queda guardado (cifrado) en `docs/data`, con su fecha y hora. La página tiene un selector.
 
@@ -15,7 +14,7 @@ y podés instalar como app.
 2. Settings → Pages → *Source*: **GitHub Actions**.
 3. Settings → Secrets and variables → Actions → **New repository secret**: nombre `CLAVE_ACCESO`, valor = tu clave
    (**mínimo 12 caracteres; usá una frase larga**, ver "Seguridad"). O desde una terminal: `gh secret set CLAVE_ACCESO`.
-4. Actions → *Caidas BYMA* → **Run workflow** (compra) para generar el primer informe y publicar la página.
+4. Actions → *Informe diario* → **Run workflow** para generar el primer informe y publicar la página.
 5. En el celular (Chrome): abrir `https://TU-USUARIO.github.io/NOMBRE-DEL-REPO/`, escribir la clave, menú ⋮ →
    **Instalar app** / *Agregar a la pantalla de inicio*. La clave queda derivada en ese dispositivo; "Cerrar sesión" la borra.
 
@@ -37,9 +36,8 @@ Sirve para que otra herramienta (por ejemplo un asistente con acceso a ese Gmail
 - **Límite real**: quien tenga acceso a ese Gmail ve las listas sin la clave. La contraseña de aplicación solo sirve para mandar/leer mail de esa cuenta: si se filtra, se revoca.
 
 ## Cómo funciona el horario
-GitHub atrasa los trabajos programados (a veces 30 min o más). Por eso el workflow arranca ~30 min antes (11:30 y 15:20, hora
-Argentina) y `generar.py --esperar` espera hasta las 12:00 / 15:50 exactas medidas con `reloj.py`. Si GitHub llega más tarde,
-corre enseguida y el informe indica la hora real. Lunes a viernes; los feriados salen de `feriados.json` (ver «Feriados y ruedas cortas»).
+GitHub atrasa los trabajos programados (a veces horas). Cada sistema decide qué rueda informa con `generar_informe.rueda_esperada`
+(o `fuente_ny.rueda_esperada_ny`) y el repaso de madrugada completa la que falte. Lunes a viernes; los feriados salen de `feriados.json` (ver «Feriados y ruedas cortas»).
 El botón del pie de la página ("Correr ahora") abre GitHub para lanzar una corrida a mano.
 
 ### Feriados y ruedas cortas: `feriados.json` (28/12/2026)
@@ -92,8 +90,7 @@ la rueda de Nueva York, puede que ninguna pasada caiga antes de las 7:30; la lis
   inviable; con una clave corta, no. Los datos de origen son públicos de BYMA, así que lo que se protege es tu selección y tus señales.
 
 ## Limitaciones
-- **Los precios de BYMA vienen con ~20-25 min de atraso** (datos abiertos): el "precio de ahora" de las 12:00 es el de ~11:35.
-  La página lo muestra y avisa si el atraso es anormal (más de 45 min).
+- **Los precios de BYMA vienen con ~20-25 min de atraso** (datos abiertos).
 - **No hay botón "ejecutar" propio**: una página estática no puede correr Python. "Correr ahora" lanza el workflow en GitHub.
 - **Feriados**: los que figuran en `feriados.json` (ver «Feriados y ruedas cortas»). Si falta uno, se avisa si el cierre previo del panel no coincide con el histórico en la mayoría de los papeles.
 - **Fecha de la vela del panel**: el conector agrega la vela armada con el panel de BYMA con la fecha de la rueda que muestra: hoy en día hábil
@@ -336,7 +333,7 @@ y −2,83% de mediana neto de costos. Sin las 3 mejores: −48,3% del capital. P
 ## Desarrollo local
 ```
 set CLAVE_ACCESO=una-clave-de-prueba-larga
-python generar.py compra          # genera docs/data/*.json cifrados
+python generar_informe.py         # genera docs/data/*.json cifrados
 cd docs && python -m http.server 8766   # http://127.0.0.1:8766 (el descifrado necesita HTTPS o localhost)
 python tests.py                   # pruebas de la lógica (sin red)
 ```
@@ -363,7 +360,7 @@ diferencias de cierre contra BYMA 24hs son una estimación; son fuentes de terce
 informe cifrado. Los precios son los de cierre de esas fuentes: la vela de hoy no se arma con el panel de BYMA (no hay panel), se usa el histórico tal cual; si todavía no trae la rueda de hoy,
 el informe se refiere a la última rueda con datos (y la corrida programada lo avisa y saltea, como siempre).
 
-**Alcance.** Candidatos y San Marino (y los backtests, que usan el mismo conector). La corrida de compra/venta (`caidas.py`) usa el panel de BYMA directo y NO tiene respaldo.
+**Alcance.** Candidatos y San Marino (y los backtests, que usan el mismo conector).
 Si BYMA responde pero falla a mitad de la corrida (el universo sí, el histórico no), no hay cambio de fuente: esa corrida falla o saltea como antes.
 `conector.USAR_RESPALDO = False` lo apaga. Pruebas: `tests_respaldo.py`.
 
