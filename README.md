@@ -442,7 +442,7 @@ drawdown −68,5%, 13 días de duración media. **Sin costos habría dado +0,4%*
   si data912 no responde 20 veces en una corrida, se deja de pedirle y se avisa. El informe y el mail dicen cuántos papeles se completaron (`datos.completadas_data912` y un aviso); si ni Yahoo ni data912
   tienen la rueda, la sección sigue saliendo ATRASADA, como antes. data912 es otra fuente gratuita: sus cierres coinciden con los de Yahoo `.BA` con ~0,1% de diferencia mediana (ver «Fuente de respaldo»).
 - **Papeles en pesos que Yahoo no tiene: data912 y, si no, BYMA** (30/12/2026). El mail del 29/12 traía 337 de 703 CEDEARs en pesos sin datos porque Yahoo no tiene su línea `.BA`. La mayoría
-  (278) son símbolos que ya no cotizan (series «B», empresas que salieron de la bolsa), pero 59 cotizan, entre ellos META, VIST, AVGO y XLK, que pasan el piso de operable de San Marino. Ahora, a un papel en pesos
+  (278) son símbolos que ya no cotizan (series «B», empresas que salieron de la bolsa), pero 59 cotizan, entre ellos META, VIST, AVGO y XLK. Ahora, a un papel en pesos
   que Yahoo no tiene (o tiene con menos de 2 ruedas) se le pide el histórico completo a data912 y, si data912 tampoco lo tiene o no llega a la rueda que corresponde, al histórico de BYMA (`conector.get_daily_ohlc`,
   el mismo que usan Candidatos y San Marino) (`generar_williams.serie_sin_yahoo`). El 30/12 data912 tenía 19 de esos 59 (META, AVGO, COIN, NIO, MA, GM, CAAP...); los otros 40 (VIST, XLK, ARM, UNH, SHOP...)
   salen de BYMA. Si BYMA no responde 20 veces en una corrida, se deja de pedirle y se avisa. Con la fuente de respaldo (BYMA caído) solo se prueba data912. Un papel que no tiene ninguna fuente sigue en
