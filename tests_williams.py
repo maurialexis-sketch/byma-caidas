@@ -92,7 +92,7 @@ class Fila(unittest.TestCase):
 
 class Corrida(unittest.TestCase):
     """De punta a punta con datos falsos: lista de BYMA, Yahoo .BA y Nueva York simulados."""
-    def correr(self, ahora, args, fin_ar, fin_ny, yahoo_falla=(), fin_912=None, desde_912=None):
+    def correr(self, ahora, args, fin_ar, fin_ny, yahoo_falla=(), fin_912=None, desde_912=None, sin_yahoo=(), en_912=None, fin_byma=None, byma_falla=False):
         self.d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.d)
         salida = os.path.join(self.d, "r.json")
         especies = {"GGAL": "accion", "YPFD": "accion", "AAPL": "cedear", "KO": "cedear"}
@@ -101,20 +101,29 @@ class Corrida(unittest.TestCase):
         def yahoo(t, dias):
             if t in yahoo_falla:
                 raise gw.fr.requests.ConnectionError("x")
+            if t in sin_yahoo:                                               # Yahoo no tiene el papel (el 30/12/2026: META, VIST, AVGO, XLK...)
+                return []
             k = sorted(especies).index(t)
             return [{"date": str(datetime.fromtimestamp(b["t"], AR).date()), **{c: b[c] for c in "ohlcv"}} for b in velas_hasta(onda(60, fase=k), fin_ar)]
 
         def d912(t, tipo):                                                   # data912 con la misma serie que Yahoo, pero hasta 'fin_912' (None = no tiene el papel)
             self.pedidos_912.append((t, tipo))
-            if fin_912 is None:
+            if fin_912 is None or (en_912 is not None and t not in en_912):
                 return []
             k = sorted(especies).index(t)
             filas = [{"date": str(datetime.fromtimestamp(b["t"], AR).date()), **{c: b[c] for c in "ohlcv"}}
                      for b in velas_hasta(onda(60 + (fin_912 - fin_ar).days, fase=k), fin_912)]
             return [f for f in filas if desde_912 is None or f["date"] >= desde_912.isoformat()]
-        self.pedidos_912 = []
+        def byma(t, dias=95):                                                # histórico de BYMA (conector.get_daily_ohlc), hasta 'fin_byma' (None = no lo tiene)
+            self.pedidos_byma.append(t)
+            if byma_falla:
+                raise gw.fr.requests.ConnectionError("BYMA")
+            if fin_byma is None:
+                return []
+            return velas_hasta(onda(60, fase=sorted(especies).index(t)), fin_byma)
+        self.pedidos_912, self.pedidos_byma = [], []
         patches = [mock.patch.object(gw.reloj, "Reloj", lambda: RelojFalso(ahora)), mock.patch.object(gw.conector, "universo", lambda: dict(especies)),
-                   mock.patch.object(gw.fr, "_yahoo", yahoo), mock.patch.object(gw.fr, "historico_data912", d912),
+                   mock.patch.object(gw.fr, "_yahoo", yahoo), mock.patch.object(gw.fr, "historico_data912", d912), mock.patch.object(gw.conector, "get_daily_ohlc", byma),
                    mock.patch.object(gw.ny, "universo", lambda ruta=None: items),
                    mock.patch.object(gw.ny, "get_daily_ohlc", lambda t, d=400, c=None: velas_hasta(onda(60, fase=3 if t == "MSFT" else 5), fin_ny)),
                    mock.patch.object(gw.ny, "liquidez_cedears", lambda it: {"MSFT": {"monto_dia": 45000.0, "volumen_dia": 10, "linea": "MSFTD"}}),
@@ -194,6 +203,43 @@ class Corrida(unittest.TestCase):
         for g in ("accion", "cedear"):                                       # data912 no tiene la última rueda de Yahoo: quedaría un hueco, se deja como estaba (atrasada)
             self.assertEqual(r["grupos"][g]["fecha"], "2025-03-07"); self.assertTrue(r["grupos"][g]["atrasada"])
         self.assertTrue(any("ni Yahoo ni data912" in a for a in r["avisos"]), r["avisos"])
+
+    def test_papeles_que_yahoo_no_tiene_se_miden_con_data912_o_byma(self):
+        # El 30/12/2026 Yahoo no tenía 337 de 703 CEDEARs en pesos (META, VIST, AVGO, XLK...). data912 tenía algunos (META, AVGO) y BYMA el resto (VIST, XLK).
+        ahora = datetime(2025, 3, 7, 20, 0, tzinfo=AR)
+        r = self.correr(ahora, [], date(2025, 3, 7), date(2025, 3, 7), sin_yahoo=("AAPL", "KO", "GGAL"), fin_912=date(2025, 3, 7), en_912=("AAPL",),
+                        fin_byma=date(2025, 3, 7))
+        self.assertEqual({f["t"] for f in r["filas"] if f["g"] != "cedear_ny"}, {"GGAL", "YPFD", "AAPL", "KO"})
+        for g in ("accion", "cedear"):
+            self.assertEqual(r["grupos"][g]["sin_datos"], []); self.assertEqual(r["grupos"][g]["fecha"], "2025-03-07")
+        self.assertEqual(r["datos"]["sin_yahoo"], {"accion": {"data912": 0, "byma": 1}, "cedear": {"data912": 1, "byma": 1}})
+        self.assertEqual(sorted(self.pedidos_byma), ["GGAL", "KO"])         # AAPL salió de data912: no se le pide a BYMA; YPFD salió de Yahoo
+        self.assertTrue(any("CEDEARs en pesos: 2 papeles que Yahoo no tiene" in a and "1 con data912 y 1 con el histórico de BYMA" in a for a in r["avisos"]), r["avisos"])
+        aapl = next(f for f in r["filas"] if f["t"] == "AAPL")
+        self.assertTrue(aapl["operable"]); self.assertIsNotNone(aapl["monto5_millones"])     # el monto sale de la misma serie: puede ser operable
+
+    def test_data912_atrasado_para_un_papel_sin_yahoo_usa_byma(self):
+        ahora = datetime(2025, 3, 11, 5, 15, tzinfo=AR)                  # martes 05:15: esperada = lunes 10
+        r = self.correr(ahora, ["--programado", "--repaso"], date(2025, 3, 10), date(2025, 3, 10), sin_yahoo=("KO",), fin_912=date(2025, 3, 7), fin_byma=date(2025, 3, 10))
+        ko = next(f for f in r["filas"] if f["t"] == "KO")
+        self.assertEqual(ko["f"], "2025-03-10"); self.assertEqual(r["datos"]["sin_yahoo"]["cedear"], {"data912": 0, "byma": 1})
+
+    def test_ninguna_fuente_tiene_el_papel_sigue_sin_datos(self):
+        ahora = datetime(2025, 3, 7, 20, 0, tzinfo=AR)
+        r = self.correr(ahora, [], date(2025, 3, 7), date(2025, 3, 7), sin_yahoo=("KO",), fin_912=None, fin_byma=None)
+        self.assertEqual(r["grupos"]["cedear"]["sin_datos"], ["KO"]); self.assertNotIn("KO", {f["t"] for f in r["filas"]})
+        self.assertEqual(r["datos"]["sin_yahoo"]["cedear"], {"data912": 0, "byma": 0})
+        self.assertFalse(any("Yahoo no tiene se midieron" in a for a in r["avisos"]), r["avisos"])
+
+    def test_byma_caido_no_corta_la_corrida(self):
+        ahora = datetime(2025, 3, 7, 20, 0, tzinfo=AR)
+        r = self.correr(ahora, [], date(2025, 3, 7), date(2025, 3, 7), sin_yahoo=("KO",), fin_912=None, byma_falla=True)
+        self.assertEqual(r["grupos"]["cedear"]["sin_datos"], ["KO"]); self.assertEqual(r["grupos"]["cedear"]["con_datos"], 1)
+
+    def test_con_yahoo_no_se_pide_a_byma(self):
+        ahora = datetime(2025, 3, 7, 20, 0, tzinfo=AR)
+        self.correr(ahora, [], date(2025, 3, 7), date(2025, 3, 7), fin_912=date(2025, 3, 7), fin_byma=date(2025, 3, 7))
+        self.assertEqual(self.pedidos_byma, []); self.assertEqual(self.pedidos_912, [])
 
     def test_yahoo_que_no_responde(self):
         ahora = datetime(2025, 3, 7, 20, 0, tzinfo=AR)
@@ -351,7 +397,8 @@ class Mail(unittest.TestCase):
         r["grupos"]["accion"].update({"pedidos": 5, "sin_respuesta": ["DDD"], "sin_datos": ["EEE"], "con_dato_viejo": ["BBB"], "rueda_esperada": "2025-03-07", "atrasada": False})
         c = correo.cuerpo(r)
         self.assertIn("sobreventa debajo de -77 (LOS QUE ELEGISTE AL CORRER; los de fábrica son 14 ruedas, -20 y -80)", c)
-        self.assertIn("Analizados: 3 de 5 pedidos. Sin datos: 2 (1 sin respuesta de Yahoo, 1 que Yahoo no tiene o con menos de 2 ruedas).", c)
+        self.assertIn("Analizados: 3 de 5 pedidos. Sin datos: 2 (1 sin respuesta de Yahoo, 1 que no tiene ninguna fuente o con menos de 2 ruedas).", c)
+        self.assertIn("Ni Yahoo, ni data912, ni BYMA los tienen o tienen menos de 2 ruedas: EEE", c)
         self.assertIn("Sin respuesta de Yahoo: DDD", c); self.assertIn("menos de 2 ruedas: EEE", c); self.assertIn("no cotizaron en la del 07/03/2025): 1: BBB", c)
         self.assertNotIn("ATENCIÓN", c)
 

@@ -7,7 +7,8 @@ Tres grupos (cada fila dice de cuál es):
   cedear     CEDEARs en pesos (panel de CEDEARs de BYMA)                              → gráfico de Yahoo «<TICKER>.BA», en pesos (incluye el efecto del dólar y del ratio)
   cedear_ny  CEDEARs que Bull Market ofrece en dólares (cedears_dolar.json, del PDF)  → gráfico de la bolsa de Nueva York, en dólares (el mismo de SAINT MARINO DÓLAR)
 
-La lista de papeles en pesos sale de los paneles de BYMA (conector.universo; si BYMA no responde, de data912); los PRECIOS, siempre de Yahoo Finance.
+La lista de papeles en pesos sale de los paneles de BYMA (conector.universo; si BYMA no responde, de data912); los PRECIOS, de Yahoo Finance. Un papel en pesos que Yahoo
+no tiene se mide con el histórico de data912 o, si tampoco, con el de BYMA (serie_sin_yahoo).
 El informe guarda, de cada papel, los máximos y mínimos de las últimas ruedas y los últimos cierres (config_osciladores.json → pantalla_williams), así la página recalcula
 el %R con el período y los límites que se elijan ahí, sin volver a correr. El %R que viaja calculado (y el del mail) usa los de fábrica (config_osciladores.json → williams_r) o, en una corrida manual desde «Correr ahora»,
 los que la persona tenía cargados en la página (--periodo, --sobrecompra, --sobreventa). El informe y el mail dicen con cuáles se corrió.
@@ -288,7 +289,7 @@ _candado = threading.Lock()
 
 def completar_pesos(ticker, grupo, filas, esperada):
     """Serie de Yahoo (.BA) de un papel en pesos con las ruedas que le faltan hasta la 'esperada', tomadas de data912 (fr.completar_con_data912).
-    Solo se pide a data912 si a Yahoo le falta la rueda esperada; nunca pisa una vela de Yahoo. Un papel que Yahoo no tiene sigue sin datos (no cambia el universo)."""
+    Solo se pide a data912 si a Yahoo le falta la rueda esperada; nunca pisa una vela de Yahoo. Un papel que Yahoo no tiene va por serie_sin_yahoo."""
     if not filas or esperada is None:
         return filas
     hasta = esperada.isoformat()
@@ -311,6 +312,62 @@ def completar_pesos(ticker, grupo, filas, esperada):
     return base + despues
 
 
+TOPE_FALLAS_BYMA = 20         # si el histórico de BYMA no responde esta cantidad de veces en una corrida, no se le pide más
+SIN_YAHOO = {"accion": {"data912": 0, "byma": 0}, "cedear": {"data912": 0, "byma": 0}, "fallas_byma": 0}   # papeles en pesos que Yahoo no tiene, medidos con otra fuente
+
+
+def serie_sin_yahoo(ticker, grupo, esperada):
+    """Velas de un papel en pesos que Yahoo (.BA) no tiene (o tiene con menos de 2 ruedas): primero el histórico de data912 y, si data912 tampoco lo tiene
+    o no llega a la rueda 'esperada', el histórico de BYMA (conector.get_daily_ohlc, el mismo que usan Candidatos y San Marino). Lista vacía si ninguna lo tiene
+    (un papel que no cotiza hace tiempo sigue sin datos). El 30/12/2026 Yahoo no tenía 337 de 703 CEDEARs en pesos, entre ellos META, VIST, AVGO y XLK."""
+    v912 = []
+    with _candado:
+        pedir_912 = COMPLETADAS["fallas_data912"] < TOPE_FALLAS_912
+    if pedir_912:
+        extra = fr.historico_data912(ticker, grupo)
+        if extra is None:
+            with _candado:
+                COMPLETADAS["fallas_data912"] += 1
+        elif extra:
+            v912 = fr._velas(extra, DIAS, None)
+    al_dia = esperada is None or (v912 and datetime.fromtimestamp(v912[-1]["t"], fr.AR).date() >= esperada)
+    if len(v912) >= 2 and al_dia:
+        with _candado:
+            SIN_YAHOO[grupo]["data912"] += 1
+        return v912
+    with _candado:
+        pedir_byma = conector.FUENTE != "respaldo" and SIN_YAHOO["fallas_byma"] < TOPE_FALLAS_BYMA   # con el respaldo, BYMA no responde
+    vb = []
+    if pedir_byma:
+        try:
+            vb = conector.get_daily_ohlc(ticker, DIAS)
+        except Exception:                                                   # BYMA caído o con error: el papel sigue con lo que haya
+            with _candado:
+                SIN_YAHOO["fallas_byma"] += 1
+    if len(vb) >= 2 and (not v912 or vb[-1]["t"] > v912[-1]["t"]):
+        with _candado:
+            SIN_YAHOO[grupo]["byma"] += 1
+        return vb
+    if len(v912) >= 2:
+        with _candado:
+            SIN_YAHOO[grupo]["data912"] += 1
+        return v912
+    return []
+
+
+def avisos_sin_yahoo():
+    """Avisos (texto) de los grupos en pesos con papeles que Yahoo no tiene y se midieron con data912 o con el histórico de BYMA."""
+    out = []
+    for g in ("accion", "cedear"):
+        n912, nb = SIN_YAHOO[g]["data912"], SIN_YAHOO[g]["byma"]
+        if n912 or nb:
+            de = " y ".join(x for x in (f"{n912} con data912" if n912 else "", f"{nb} con el histórico de BYMA" if nb else "") if x)
+            out.append(f"{GRUPOS[g]['nombre']}: {n912 + nb} papeles que Yahoo no tiene se midieron con otra fuente ({de}).")
+    if SIN_YAHOO["fallas_byma"] >= TOPE_FALLAS_BYMA:
+        out.append(f"El histórico de BYMA no respondió {SIN_YAHOO['fallas_byma']} veces: algunos papeles que Yahoo no tiene quedaron sin datos.")
+    return out
+
+
 def avisos_completadas(esp):
     """Avisos (texto) de los grupos en pesos que se completaron con data912 en esta corrida."""
     out = []
@@ -329,6 +386,7 @@ def bajar(pedidos, cache=None, esperada=None):
     esperada = esperada or {}
     with _candado:
         COMPLETADAS.update({"accion": 0, "cedear": 0, "fallas_data912": 0})
+        SIN_YAHOO.update({"accion": {"data912": 0, "byma": 0}, "cedear": {"data912": 0, "byma": 0}, "fallas_byma": 0})
     if cache and os.path.exists(cache):
         with open(cache, encoding="utf-8") as f:
             c = json.load(f)
@@ -340,7 +398,10 @@ def bajar(pedidos, cache=None, esperada=None):
         try:
             if g == "cedear_ny":
                 return ny.get_daily_ohlc(t, DIAS)
-            return fr._velas(completar_pesos(t, g, fr._yahoo(t, DIAS), esperada.get(g)), DIAS, None)
+            filas = fr._yahoo(t, DIAS)
+            if len(filas) < 2:                                              # Yahoo no tiene el papel: data912 o el histórico de BYMA
+                return serie_sin_yahoo(t, g, esperada.get(g))
+            return fr._velas(completar_pesos(t, g, filas, esperada.get(g)), DIAS, None)
         except Exception as e:
             return e
     t0 = time.time()
@@ -349,10 +410,16 @@ def bajar(pedidos, cache=None, esperada=None):
     res = [uno(p) if isinstance(r, Exception) else r for p, r in zip(pedidos, res)]
     barras = {p: r for p, r in zip(pedidos, res) if not isinstance(r, Exception) and r}
     fallidos = [p for p, r in zip(pedidos, res) if isinstance(r, Exception)]
-    gb.log(f"Yahoo Finance: {len(barras)} papeles con datos, {len(fallidos)} sin respuesta, {len(pedidos) - len(barras) - len(fallidos)} que Yahoo no tiene, {time.time() - t0:.0f} s.")
+    otras = sum(SIN_YAHOO[g][f] for g in ("accion", "cedear") for f in ("data912", "byma"))      # los que Yahoo no tiene y salieron de otra fuente
+    gb.log(f"Yahoo Finance: {len(barras) - otras} papeles con datos, {len(fallidos)} sin respuesta, {len(pedidos) - len(barras) + otras - len(fallidos)} que Yahoo no tiene "
+           f"({otras} de ellos medidos con otra fuente), {time.time() - t0:.0f} s.")
     if any(COMPLETADAS.values()):
         gb.log(f"Completados con data912 (a Yahoo le faltaba la última rueda): {COMPLETADAS['accion']} acciones y {COMPLETADAS['cedear']} CEDEARs en pesos; "
                f"data912 no respondió {COMPLETADAS['fallas_data912']} veces.")
+    if any(SIN_YAHOO[g][f] for g in ("accion", "cedear") for f in ("data912", "byma")) or SIN_YAHOO["fallas_byma"]:
+        gb.log("Papeles en pesos que Yahoo no tiene, medidos con otra fuente: "
+               + "; ".join(f"{GRUPOS[g]['nombre']} {SIN_YAHOO[g]['data912']} con data912 y {SIN_YAHOO[g]['byma']} con BYMA" for g in ("accion", "cedear"))
+               + f"; el histórico de BYMA no respondió {SIN_YAHOO['fallas_byma']} veces.")
     if cache:
         with open(cache, "w", encoding="utf-8") as f:
             json.dump({"barras": {f"{g}|{t}": v for (g, t), v in barras.items()}, "fallidos": fallidos}, f)
@@ -500,8 +567,9 @@ def main():
     gb.log(f"Universo: {sum(1 for g, _ in pedidos if g == 'accion')} acciones y {sum(1 for g, _ in pedidos if g == 'cedear')} CEDEARs en pesos, {len(items_ny)} CEDEARs en dólares.")
     barras, fallidos = bajar(pedidos, a.cache, esp)
     if not a.cache:
-        avisos += avisos_completadas(esp)
+        avisos += avisos_completadas(esp) + avisos_sin_yahoo()
         datos["completadas_data912"] = {g: COMPLETADAS[g] for g in ("accion", "cedear")}
+        datos["sin_yahoo"] = {g: dict(SIN_YAHOO[g]) for g in ("accion", "cedear")}
 
     liq = ny.liquidez_cedears(items_ny)
     nombre = {e["yahoo"]: e["nombre"] for e in items_ny}
@@ -523,7 +591,7 @@ def main():
             sin_datos.append((g, t))
     if not liq:
         avisos.append("No se pudo consultar lo operado hoy en las líneas en dólares de BYMA: los CEDEARs en dólares salen sin monto.")
-    sin_datos += [(g, t) for (g, t) in pedidos if (g, t) not in barras and (g, t) not in fallidos]     # Yahoo no tiene el papel
+    sin_datos += [(g, t) for (g, t) in pedidos if (g, t) not in barras and (g, t) not in fallidos]     # no lo tiene ninguna fuente
     grupos = resumenes(filas, pedidos, fallidos, sin_datos, esp)
     pisos = pisos_liquidez()
     marcar_operables(filas, grupos, pisos)

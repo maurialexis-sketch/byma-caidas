@@ -441,6 +441,12 @@ drawdown −68,5%, 13 días de duración media. **Sin costos habría dado +0,4%*
   tiene la última rueda de Yahoo (para que no quede un hueco entre las dos fuentes); no agrega papeles que Yahoo no tiene (el universo no cambia); solo se le pide a data912 cuando a Yahoo le falta la rueda;
   si data912 no responde 20 veces en una corrida, se deja de pedirle y se avisa. El informe y el mail dicen cuántos papeles se completaron (`datos.completadas_data912` y un aviso); si ni Yahoo ni data912
   tienen la rueda, la sección sigue saliendo ATRASADA, como antes. data912 es otra fuente gratuita: sus cierres coinciden con los de Yahoo `.BA` con ~0,1% de diferencia mediana (ver «Fuente de respaldo»).
+- **Papeles en pesos que Yahoo no tiene: data912 y, si no, BYMA** (30/12/2026). El mail del 29/12 traía 337 de 703 CEDEARs en pesos sin datos porque Yahoo no tiene su línea `.BA`. La mayoría
+  (278) son símbolos que ya no cotizan (series «B», empresas que salieron de la bolsa), pero 59 cotizan, entre ellos META, VIST, AVGO y XLK, que pasan el piso de operable de San Marino. Ahora, a un papel en pesos
+  que Yahoo no tiene (o tiene con menos de 2 ruedas) se le pide el histórico completo a data912 y, si data912 tampoco lo tiene o no llega a la rueda que corresponde, al histórico de BYMA (`conector.get_daily_ohlc`,
+  el mismo que usan Candidatos y San Marino) (`generar_williams.serie_sin_yahoo`). El 30/12 data912 tenía 19 de esos 59 (META, AVGO, COIN, NIO, MA, GM, CAAP...); los otros 40 (VIST, XLK, ARM, UNH, SHOP...)
+  salen de BYMA. Si BYMA no responde 20 veces en una corrida, se deja de pedirle y se avisa. Con la fuente de respaldo (BYMA caído) solo se prueba data912. Un papel que no tiene ninguna fuente sigue en
+  «sin datos» (el mail ahora dice «Ni Yahoo, ni data912, ni BYMA los tienen»). El informe trae `datos.sin_yahoo` (cuántos por fuente y grupo) y un aviso. Vale también para las acciones argentinas.
 - **Cálculo**: %R de N ruedas = (máximo de N ruedas − cierre) ÷ (máximo − mínimo) × −100, de 0 a −100. Es la misma cuenta de las fichas (`osciladores.williams_r`). Por encima del límite de sobrecompra = sobrecompra;
   por debajo del de sobreventa = sobreventa; en el límite o entre los dos = neutral. Muestra también el %R de la rueda anterior y si cruzó un límite entre ayer y hoy.
 - **Parámetros editables en la página**: período (de fábrica **14**, de 2 a 25 ruedas), sobrecompra (de fábrica **−20**) y sobreventa (de fábrica **−80**). Se recalcula al instante, sin volver a correr,
