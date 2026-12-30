@@ -138,11 +138,11 @@ def _conteo_williams(x):
     if "pedidos" in x:
         sr, sd = x.get("sin_respuesta") or [], x.get("sin_datos") or []
         lineas.append(f"Analizados: {x.get('con_datos', 0)} de {x['pedidos']} pedidos. Sin datos: {len(sr) + len(sd)} "
-                      f"({len(sr)} sin respuesta de Yahoo, {len(sd)} que Yahoo no tiene o con menos de 2 ruedas).")
+                      f"({len(sr)} sin respuesta de Yahoo, {len(sd)} que no tiene ninguna fuente o con menos de 2 ruedas).")
         if sr:
             lineas.append("Sin respuesta de Yahoo: " + ", ".join(sr))
         if sd:
-            lineas.append("Yahoo no los tiene o tienen menos de 2 ruedas: " + ", ".join(sd))
+            lineas.append(("Ni Yahoo, ni data912, ni BYMA los tienen" if x.get("moneda") == "ARS" else "Yahoo no los tiene") + " o tienen menos de 2 ruedas: " + ", ".join(sd))
     viejos = x.get("con_dato_viejo")
     if viejos:
         lineas.append(f"Con dato de una rueda anterior (no cotizaron en la del {_fecha_dm(x.get('fecha'))}): {len(viejos)}: " + ", ".join(viejos))
