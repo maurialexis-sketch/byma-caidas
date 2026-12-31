@@ -437,8 +437,8 @@ class Workflow(unittest.TestCase):
         self.assertIn("cron: '7 1,3,5,7,9 * * 2-6'", wf)                    # 22:07 a 06:07 de Argentina si GitHub las larga a horario; con el atraso, alguna cae antes de las 7:00
         for g in ("generar_informe.py", "generar_sanmarino.py", "generar_sanmarino_dolar.py", "generar_williams.py"):
             self.assertIn(f"run: python {g} --programado --repaso", wf, g)
-        self.assertEqual(wf.count("CLAVE_ACCESO: ${{ secrets.CLAVE_ACCESO }}"), 4)
-        self.assertEqual(wf.count("steps.pruebas.outcome == 'success'"), 4)     # si fallan las pruebas no corre ningún sistema
+        self.assertEqual(wf.count("CLAVE_ACCESO: ${{ secrets.CLAVE_ACCESO }}"), 5)        # Candidatos, San Marino, Saint Marino Dólar, Williams y Bollinger lateral
+        self.assertEqual(wf.count("steps.pruebas.outcome == 'success'"), 5)     # si fallan las pruebas no corre ningún sistema
         for frag in ("group: caidas", "publicar_cambios.sh", "workflow_dispatch", "python tests_williams.py", "python tests_dolar.py", "python tests_macd.py", "python tests_informe.py"):
             self.assertIn(frag, wf, frag)
         self.assertNotIn("inputs.", wf)                                        # sin entradas: hace siempre lo mismo

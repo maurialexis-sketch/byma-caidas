@@ -1,0 +1,94 @@
+name: Bollinger lateral
+
+# Dos formas de correrlo:
+#   1) A demanda: boton "Correr ahora" de la pestana BOLLINGER LATERAL (o Actions -> Bollinger lateral -> Run workflow, donde se pueden cargar los parametros).
+#   2) Automatico: lunes a viernes a las 18:40 (hora Argentina), con la rueda cerrada (despues de San Marino y Saint Marino Dolar, para no pisarse: comparten el grupo 'caidas').
+#      Si ese dia no hubo rueda o faltan datos, SALTEA y deja el aviso en la pagina (no falla).
+# Barre los CEDEARs en pesos y arma dos listados: los laterales en la banda inferior de Bollinger que dieron el gatillo de compra (volvieron adentro de la banda y el Williams %R
+# salio de la sobreventa) y los que estan en zona esperando el gatillo. Lo cifra con CLAVE_ACCESO y lo publica en la misma pagina.
+# Los parametros editables quedan guardados en parametros_bl.json (se commitea junto con el informe). Es un filtro, no una recomendacion de compra.
+on:
+  schedule:
+    # Hora en UTC (Argentina = UTC-3, sin horario de verano): 21:40 UTC = 18:40 AR.
+    - cron: '40 21 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      valores:
+        description: 'Parametros a cambiar, clave=valor;clave=valor (por ejemplo ancho_min_pct=18;stop_pct=3). Vacio = los guardados. Las claves estan en parametros_bl.py'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+# Mismo grupo que los demas trabajos: nunca corren a la vez (evita choques al guardar en el repositorio).
+concurrency:
+  group: caidas
+  cancel-in-progress: false
+
+jobs:
+  correr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      cambios: ${{ steps.guardar.outputs.cambios }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Pruebas de Bollinger lateral y de lo que usa
+        run: |
+          python tests_bollinger_lateral.py
+          python tests_bollinger.py
+          python tests_parametros.py
+          python tests_publicar.py
+          python tests_informe.py
+          python tests_indices.py
+          python tests_sectores.py
+          python tests_respaldo.py
+          python tests_correo.py
+      - name: Bollinger lateral (baja unos 430 CEDEARs de BYMA, tarda unos minutos)
+        env:
+          CLAVE_ACCESO: ${{ secrets.CLAVE_ACCESO }}
+          GMAIL_USUARIO: ${{ secrets.GMAIL_USUARIO }}       # copia en claro por mail (correo.py); si no están cargados, no se manda
+          GMAIL_CLAVE_APP: ${{ secrets.GMAIL_CLAVE_APP }}
+          EVENTO: ${{ github.event_name }}
+          P_VALORES: ${{ inputs.valores }}
+        run: |
+          EXTRA=""
+          if [ "$EVENTO" = "schedule" ]; then EXTRA="--programado"; fi
+          python generar_bollinger_lateral.py $EXTRA --valores "$P_VALORES"
+      - name: Guardar en el repositorio
+        id: guardar
+        run: |
+          bash publicar_cambios.sh "Bollinger lateral $(date -u +%F)"
+
+  publicar:
+    needs: correr
+    if: needs.correr.outputs.cambios == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.d.outputs.page_url || steps.d2.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+      - id: d
+        uses: actions/deploy-pages@v4
+        continue-on-error: true      # GitHub a veces falla al leer el artefacto (pasó el 18/11 y el 20/11): se reintenta una vez
+      - name: Esperar antes de reintentar la publicacion
+        if: steps.d.outcome == 'failure'
+        run: sleep 60
+      - id: d2
+        if: steps.d.outcome == 'failure'
+        uses: actions/deploy-pages@v4

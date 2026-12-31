@@ -111,6 +111,7 @@
       <button data-fn="sanmarino">SAN MARINO</button>
       <button data-fn="sanmarinodolar">SAINT MARINO DÓLAR</button>
       <button data-fn="williams">WILLIAMS</button>
+      <button data-fn="bollingerlateral">BOLLINGER LATERAL</button>
     </div>
     <div id="ctl" hidden>
       <button id="ahora" class="primario" type="button">▶ Correr ahora</button>
@@ -127,6 +128,12 @@
         <div id="pgrid-sd" class="pgrid"></div>
         <div style="margin-top:10px"><button id="restablecer-sd" type="button" class="sec">Volver a los valores de fábrica</button></div>
         <div class="nota">«Correr ahora» usa estos valores. Si la corrida sale bien, quedan guardados para las siguientes, incluida la automática. Si los cambiás acá y no corrés el informe, no se guardan.</div>
+      </details>
+      <details id="params-bl" class="caja" hidden><summary>Parámetros de Bollinger lateral (editables)<span id="params-bl-res"></span></summary>
+        <div class="nota" style="margin-top:4px">CEDEARs con <b>movimiento lateral</b> (media de 50 casi plana, la de 200 por arriba y también plana) que tocaron la <b>banda inferior de Bollinger</b>, con la media de 50 apenas por encima de las velas y una separación entre bandas cercana al 20%. El <b>gatillo de compra</b> no es al tocar la banda: es cuando el cierre <b>vuelve adentro</b> y el <b>Williams %R</b> cruza la sobreventa hacia arriba. Stop debajo de la banda inferior; objetivo, la media central. Porcentajes brutos.</div>
+        <div id="pgrid-bl" class="pgrid"></div>
+        <div style="margin-top:10px"><button id="restablecer-bl" type="button" class="sec">Volver a los valores de fábrica</button></div>
+        <div class="nota">«Correr ahora» manda solo los valores que cambiaste. Si la corrida sale bien, quedan guardados para las siguientes, incluida la automática de las 18:40. Si los cambiás acá y no corrés el informe, no se guardan.</div>
       </details>
       <details id="params" class="caja"><summary>Parámetros del informe (editables)<span id="params-res"></span></summary>
         <div id="pgrid" class="pgrid"></div>
@@ -811,15 +818,15 @@ function inputsWorkflow(v){   // cada valor a su entrada del workflow; la salida
   PDEF.forEach(function(p){if(p.pos==null)o[p.wf]=String(v[p.k]);else sal[p.pos]=String(v[p.k])});
   o.bb_otros=sal.join(",");return o}
 function correrAhora(){
-  var SMx=fn==="sanmarino",SDx=fn==="sanmarinodolar",Wx=fn==="williams",f=Wx?wrParaCorrer():SDx?valoresFormSD():SMx?valoresFormSM():valoresForm(),gh=ghRepo(),tok=tokenLeer();
-  WFACT=Wx?"williams":SDx?"sanmarinodolar":SMx?"sanmarino":"informe";FNACT=fn;   // qué workflow se lanzó y desde qué pestaña (para seguirlo y refrescar esa pestaña)
+  var SMx=fn==="sanmarino",SDx=fn==="sanmarinodolar",Wx=fn==="williams",BLx=fn==="bollingerlateral",f=Wx?wrParaCorrer():BLx?valoresFormBL():SDx?valoresFormSD():SMx?valoresFormSM():valoresForm(),gh=ghRepo(),tok=tokenLeer();
+  WFACT=Wx?"williams":BLx?"bollingerlateral":SDx?"sanmarinodolar":SMx?"sanmarino":"informe";FNACT=fn;   // qué workflow se lanzó y desde qué pestaña (para seguirlo y refrescar esa pestaña)
   if(f.errs.length)return estado(f.errs.map(esc).join("<br>"),"stop");
   if(!gh)return estado("Esta página no está en github.io: lanzalo desde GitHub.","stop");
   if(!tok){$("permiso").open=true;$("permiso").scrollIntoView({block:"nearest"});return estado("Para lanzarlo desde acá falta dar el permiso una sola vez (abajo). También podés lanzarlo a mano en GitHub.","warn")}
   var v=f.vals,t0=Date.now(),mi=++SEGUIR;
   $("ahora").disabled=true;estado("Lanzando…","");
   fetch("https://api.github.com/repos/"+gh.o+"/"+gh.r+"/actions/workflows/"+WFACT+".yml/dispatches",{method:"POST",headers:Object.assign({"Content-Type":"application/json"},cabeceras(tok)),
-    body:JSON.stringify({ref:"main",inputs:Wx?inputsW(v):SDx?inputsSD(v):SMx?inputsSM(v):inputsWorkflow(v)})})
+    body:JSON.stringify({ref:"main",inputs:Wx?inputsW(v):BLx?inputsBL(v):SDx?inputsSD(v):SMx?inputsSM(v):inputsWorkflow(v)})})
    .then(function(r){
      if(r.status===204){estado("Lanzado ✓ Esperando que GitHub la inicie…","");return seguirCorrida(gh,tok,t0,mi,0)}
      $("ahora").disabled=false;
@@ -847,7 +854,7 @@ function seguirCorrida(gh,tok,t0,mi,n){
        return setTimeout(function(){seguirCorrida(gh,tok,t0,mi,n+1)},10000)}
      $("ahora").disabled=false;
      if(run.conclusion!=="success")return estado("La corrida terminó con error ("+esc(run.conclusion)+"). Los valores NO se guardaron. <a href=\""+esc(run.html_url)+"\" target=\"_blank\" rel=\"noopener\" style=\"color:inherit\">Ver en GitHub</a>","stop");
-     return traer("data/indice.json").then(function(i){INDICE=i;VIGENTES=null;VIG_SM=null;VIG_SD=null;estado(FNACT==="williams"?"Listo ✓ Informe actualizado.":"Listo ✓ Informe actualizado. Estos valores quedaron guardados para las próximas corridas.","go");if(fn===FNACT){if(FNACT==="williams"){}else if(FNACT==="sanmarinodolar"){SD_SUCIO=false;prepararSD()}else if(FNACT==="sanmarino"){SM_SUCIO=false;prepararSM()}else{CTL_SUCIO=false;prepararCtl()}return mostrar(0)}})})
+     return traer("data/indice.json").then(function(i){INDICE=i;VIGENTES=null;VIG_SM=null;VIG_SD=null;VIG_BL=null;estado(FNACT==="williams"?"Listo ✓ Informe actualizado.":"Listo ✓ Informe actualizado. Estos valores quedaron guardados para las próximas corridas.","go");if(fn===FNACT){if(FNACT==="williams"){}else if(FNACT==="bollingerlateral"){BL_SUCIO=false;prepararBL()}else if(FNACT==="sanmarinodolar"){SD_SUCIO=false;prepararSD()}else if(FNACT==="sanmarino"){SM_SUCIO=false;prepararSM()}else{CTL_SUCIO=false;prepararCtl()}return mostrar(0)}})})
    .catch(function(){if(mi===SEGUIR)setTimeout(function(){seguirCorrida(gh,tok,t0,mi,n+1)},15000)})}
 
 // ---------- SAN MARINO: parámetros editables propios (mismos mecanismos que CANDIDATOS; una falla acá no toca a CANDIDATOS) ----------
@@ -904,6 +911,37 @@ function prepararSD(){
   if(!VIG_SD)vigentesDeSD().then(function(v){VIG_SD=v||{};if(!SD_SUCIO)llenarFormSD(VIG_SD)})}
 function inputsSD(v){   // solo viajan los valores que la persona cambió (o «Restablecer»); los demás van vacíos = el guardado. Antes viajaban todos, leídos del último informe: si ese informe tenía un valor viejo, la corrida lo volvía a guardar (así volvió el piso de US$ 100 mil el 13/12 y el 16/12)
   var o={};PDEF_SD.forEach(function(p){o[p.wf]=TOCADOS_SD[p.k]?String(v[p.k]):""});return o}
+
+// ---------- BOLLINGER LATERAL: parámetros editables propios (mismo esquema que SAINT MARINO DÓLAR: solo viajan los campos que se tocaron) ----------
+// Los EDITABLES de Bollinger lateral (iguales a parametros_bl.py; una prueba verifica que no se desfasen). Viajan todos juntos en la única entrada del workflow, «valores».
+var PDEF_BL=[{"k":"bl_bb_periodo","n":"Bollinger: período","u":"ruedas","d":"ruedas de la media central de las bandas (también es el objetivo)","def":20,"min":5,"max":100,"ent":true},{"k":"bl_bb_desvios","n":"Bollinger: desvíos","u":"desvíos","d":"cuántos desvíos estándar separan cada banda de la media central","def":2,"min":0.5,"max":4,"ent":false},{"k":"bl_media_corta","n":"Media corta","u":"ruedas","d":"ruedas de la media que tiene que estar casi plana y apenas por arriba de las velas","def":50,"min":5,"max":150,"ent":true},{"k":"bl_media_larga","n":"Media larga","u":"ruedas","d":"ruedas de la media que tiene que estar por arriba de la corta y plana (mayor que la corta)","def":200,"min":20,"max":400,"ent":true},{"k":"bl_pendiente_ruedas","n":"Ruedas para medir la pendiente","u":"ruedas","d":"cuántas ruedas atrás se compara cada media para saber si está plana","def":10,"min":2,"max":60,"ent":true},{"k":"bl_caida_corta_max_pct","n":"Media corta: caída máxima","u":"%","d":"cuánto pudo bajar la media corta en esas ruedas y seguir contando como lateral","def":2.0,"min":0,"max":20,"ent":false},{"k":"bl_subida_corta_max_pct","n":"Media corta: subida máxima","u":"%","d":"cuánto pudo subir la media corta en esas ruedas y seguir contando como lateral","def":2.0,"min":0,"max":20,"ent":false},{"k":"bl_pendiente_larga_max_pct","n":"Media larga: movimiento máximo","u":"%","d":"cuánto pudo moverse la media larga (para arriba o para abajo) en esas ruedas","def":2.0,"min":0,"max":20,"ent":false},{"k":"bl_dist_corta_max_pct","n":"Media corta sobre el precio: máximo","u":"%","d":"cuánto por encima del cierre puede estar la media corta («apenas por arriba de las velas»)","def":12.0,"min":0.1,"max":50,"ent":false},{"k":"bl_toque_pct","n":"Margen para el toque de la banda","u":"%","d":"el mínimo cuenta como toque si quedó a este % o menos por encima de la banda inferior (0 = tocarla o perforarla)","def":1.0,"min":0,"max":10,"ent":false},{"k":"bl_ruedas_banda","n":"Ruedas para buscar el toque","u":"ruedas","d":"en cuántas de las últimas ruedas puede estar el toque de la banda inferior (más que la vigencia del gatillo)","def":3,"min":1,"max":30,"ent":true},{"k":"bl_ancho_min_pct","n":"Separación de bandas: mínima","u":"%","d":"(banda superior − inferior) / media central","def":15.0,"min":1,"max":100,"ent":false},{"k":"bl_ancho_max_pct","n":"Separación de bandas: máxima","u":"%","d":"(banda superior − inferior) / media central","def":25.0,"min":1,"max":100,"ent":false},{"k":"bl_wr_periodo","n":"Williams %R: período","u":"ruedas","d":"ruedas del oscilador del gatillo","def":14,"min":2,"max":100,"ent":true},{"k":"bl_wr_sobreventa","n":"Williams %R: sobreventa","u":"","d":"nivel que tiene que cruzar hacia arriba, escrito en positivo (80 = −80)","def":80,"min":1,"max":99,"ent":true},{"k":"bl_vigencia_gatillo","n":"Vigencia del gatillo","u":"ruedas","d":"ruedas, terminando hoy, en que pudo darse la vuelta adentro de la banda y el cruce del %R (1 = solo hoy)","def":2,"min":1,"max":10,"ent":true},{"k":"bl_stop_pct","n":"Stop debajo de la banda inferior","u":"%","d":"el stop va a este % por debajo de la banda inferior","def":2.5,"min":0.1,"max":20,"ent":false},{"k":"bl_piso_millones","n":"Piso de liquidez para «operable»","u":"M $","d":"monto promedio de 5 ruedas, en millones de $ (no descarta: marca «solo señal»)","def":1000,"min":1,"max":100000,"ent":true}];
+var VIG_BL=null,BL_LISTO=false,BL_SUCIO=false,TOCADOS_BL={};
+function valoresFormBL(){var vals={},errs=[];
+  PDEF_BL.forEach(function(p){var r=leerParam(p,$("b_"+p.k).value);if(r.e)errs.push(r.e);else vals[p.k]=r.v});
+  if(!errs.length){   // mismas reglas cruzadas que parametros_bl.validar
+    if(vals.bl_media_corta>=vals.bl_media_larga)errs.push("Bollinger lateral: la media corta ("+vals.bl_media_corta+") tiene que ser menor que la larga ("+vals.bl_media_larga+").");
+    if(vals.bl_ancho_min_pct>vals.bl_ancho_max_pct)errs.push("Bollinger lateral: la separación mínima ("+numTxt(vals.bl_ancho_min_pct)+"%) no puede ser mayor que la máxima ("+numTxt(vals.bl_ancho_max_pct)+"%).");
+    if(vals.bl_ruedas_banda<=vals.bl_vigencia_gatillo)errs.push("Bollinger lateral: las ruedas para buscar el toque ("+vals.bl_ruedas_banda+") tienen que ser más que la vigencia del gatillo ("+vals.bl_vigencia_gatillo+").")}
+  return{vals:vals,errs:errs}}
+function llenarFormBL(v){PDEF_BL.forEach(function(p){$("b_"+p.k).value=numTxt(v[p.k]!=null?v[p.k]:p.def)});BL_SUCIO=false;TOCADOS_BL={};resumenFormBL()}
+function resumenFormBL(){var f=valoresFormBL(),v=f.vals;
+  var cambia=PDEF_BL.filter(function(p){return v[p.k]!=null&&v[p.k]!==p.def}).length;
+  $("params-bl-res").textContent=f.errs.length?"revisá los valores":"Bollinger "+v.bl_bb_periodo+"/"+numTxt(v.bl_bb_desvios)+" · medias "+v.bl_media_corta+"/"+v.bl_media_larga+" planas en "+v.bl_pendiente_ruedas+" ruedas · separación "+numTxt(v.bl_ancho_min_pct)+"–"+numTxt(v.bl_ancho_max_pct)+"% · %R "+v.bl_wr_periodo+" cruza −"+v.bl_wr_sobreventa+(cambia?" ("+cambia+" distinto"+(cambia>1?"s":"")+" del de fábrica)":"")}
+function vigentesDeBL(){   // los valores con que se generó el último informe de Bollinger lateral (= los guardados para la próxima corrida)
+  var lista=INDICE.filter(function(e){return e.funcion==="bollingerlateral"});
+  if(!lista.length||!KEY)return Promise.resolve(null);
+  return traer("data/"+lista[0].archivo).then(function(env){return descifrar(KEY,env)}).then(function(r){
+    if(!r.parametros||!r.parametros.editables)return null;
+    var v={};r.parametros.editables.forEach(function(e){v[e.clave]=e.valor});return v}).catch(function(){return null})}
+function prepararBL(){
+  if(!BL_LISTO){BL_LISTO=true;
+    $("pgrid-bl").innerHTML=PDEF_BL.map(function(p){return campoParam(p,"b_")}).join("");
+    llenarFormBL({});
+    $("params-bl").addEventListener("input",function(e){BL_SUCIO=true;if(e.target&&e.target.id&&e.target.id.indexOf("b_")===0)TOCADOS_BL[e.target.id.slice(2)]=true;resumenFormBL()});
+    $("restablecer-bl").addEventListener("click",function(){var d={};PDEF_BL.forEach(function(p){d[p.k]=p.def});llenarFormBL(d);PDEF_BL.forEach(function(p){TOCADOS_BL[p.k]=true});BL_SUCIO=true;resumenFormBL()})}
+  if(!VIG_BL)vigentesDeBL().then(function(v){VIG_BL=v||{};if(!BL_SUCIO)llenarFormBL(VIG_BL)})}
+function inputsBL(v){   // «clave=valor;clave=valor» con solo los campos tocados (lo lee parametros_bl.leer_texto); vacío = los guardados
+  return {valores:PDEF_BL.filter(function(p){return TOCADOS_BL[p.k]}).map(function(p){return p.k.slice(3)+"="+numTxt(v[p.k])}).join(";")}}
 
 // ---------- parámetros con que se generó un informe (se ven arriba de todo) ----------
 function cajaParametros(r){
@@ -1152,7 +1190,7 @@ function listado3SM(r,piso){   // el listado 3 «en curso» (San Marino y Saint 
 function pintarSalteoSM(r,entrada){
   var lista=INDICE.filter(function(e){return e.funcion===(r.funcion||"sanmarino")}),k=-1;
   for(var j=0;j<lista.length;j++)if(lista[j].etiqueta!=="SALTEADO"){k=j;break}
-  $("hora").textContent=(r.funcion==="sanmarinodolar"?"Saint Marino Dólar":"San Marino")+" · sin informe";
+  $("hora").textContent=(r.funcion==="sanmarinodolar"?"Saint Marino Dólar":r.funcion==="bollingerlateral"?"Bollinger lateral":"San Marino")+" · sin informe";
   $("info").innerHTML="Aviso del "+dmy(entrada.fecha)+" "+entrada.hora;
   var h="<div class=\"aviso ambar\"><b>El "+dmy(entrada.fecha)+" no se generó informe.</b><br>"+esc(r.motivo)+"</div>"+
     "<div class=\"nota\" style=\"margin-top:0\">No es una falla: la corrida automática revisa que haya datos de la rueda de hoy y, si no los hay, lo avisa acá en vez de publicar un informe con datos viejos."+
@@ -1389,23 +1427,66 @@ function pintarWilliams(r,entrada){
   $("wr-fabrica").addEventListener("click",function(){$("wr-periodo").value=d.periodo;$("wr-sc").value=numTxt(d.sobrecompra);$("wr-sv").value=numTxt(d.sobreventa);if(ddp)WR_DP.forEach(function(x){$(x[2]).value=numTxt(ddp[x[0]])});wrPintarLista()});
   wrPintarLista()}
 
-function urlTaller(){var gh=ghRepo();return gh?"https://github.com/"+gh.o+"/"+gh.r+"/actions/workflows/"+(fn==="informe"?"informe":fn==="sanmarino"?"sanmarino":fn==="sanmarinodolar"?"sanmarinodolar":fn==="williams"?"williams":"backtest")+".yml":null}
+function urlTaller(){var gh=ghRepo();return gh?"https://github.com/"+gh.o+"/"+gh.r+"/actions/workflows/"+(fn==="informe"?"informe":fn==="sanmarino"?"sanmarino":fn==="sanmarinodolar"?"sanmarinodolar":fn==="williams"?"williams":fn==="bollingerlateral"?"bollingerlateral":"backtest")+".yml":null}
+// ---------- BOLLINGER LATERAL: el informe ----------
+function tarjetaBL(f,gat){
+  var otras=f.otras_lineas&&f.otras_lineas.length?"<span>otras líneas: "+esc(f.otras_lineas.join(", "))+"</span>":"";
+  var lado=gat?(f.rb!=null?"R/B "+fnu(f.rb,1):"R/B —"):"a "+fnu(f.dist_banda_pct,1)+"% de la banda";
+  return "<div class=\"card\" style=\"border-left-color:"+(gat?"var(--go)":"var(--accent)")+"\"><div class=\"top\"><div><span class=\"pill "+(f.operable?"go":"warn")+"\">"+(f.operable?"OPERABLE":"SOLO SEÑAL")+"</span><span class=\"tk\">"+esc(f.ticker)+"</span></div>"+
+    "<div class=\"caida\">"+lado+"</div></div>"+
+    lineaEmpresaSM(f,otras)+
+    "<div class=\"det\"><span>Precio <b>"+fp.format(f.precio)+"</b></span><span>Banda inferior <b>"+fp.format(f.banda_inf)+"</b></span><span>Stop <b>"+fp.format(f.stop)+"</b> ("+fpc(f.stop_pct,1)+")</span><span>Objetivo (media) <b>"+fp.format(f.objetivo)+"</b> ("+fpc(f.objetivo_pct,1)+")</span></div>"+
+    "<div class=\"det\"><span>%R <b>"+fnu(f.wr,1)+"</b> (ayer "+fnu(f.wr_ant,1)+")</span><span>Separación de bandas <b>"+fnu(f.ancho_pct,1)+"%</b></span><span>Media corta "+fpc(f.dist_corta_pct,1)+" sobre el precio</span></div>"+
+    "<div class=\"det\"><span>Pendiente media corta <b>"+fpc(f.cambio_corta_pct,1)+"</b></span><span>media larga <b>"+fpc(f.cambio_larga_pct,1)+"</b></span>"+(f.ruedas_desde_toque!=null?"<span>Tocó la banda "+(f.ruedas_desde_toque===0?"hoy":"hace "+f.ruedas_desde_toque+(f.ruedas_desde_toque===1?" rueda":" ruedas"))+"</span>":"")+"</div>"+
+    (gat?"<div class=\"det\"><span>Volvió adentro "+(f.ruedas_desde_vuelta===0?"hoy":"hace "+f.ruedas_desde_vuelta+(f.ruedas_desde_vuelta===1?" rueda":" ruedas"))+"</span><span>%R salió de la sobreventa "+(f.ruedas_desde_cruce_wr===0?"hoy":"hace "+f.ruedas_desde_cruce_wr+(f.ruedas_desde_cruce_wr===1?" rueda":" ruedas"))+"</span></div>":"")+
+    "<div class=\"det\"><span>Monto 5 ruedas <b>"+fi.format(f.monto5_millones)+" M</b></span></div></div>"}
+function listaBL(L,gat,piso,vacio){
+  if(!L.length)return "<div class=\"vacio\" style=\"font-size:19px;font-weight:600;color:var(--text);padding:26px 8px\">"+esc(vacio)+"</div><div class=\"nota\" style=\"text-align:center;margin-top:-10px\">No se bajó ningún filtro para llenar la lista.</div>";
+  var op=L.filter(function(f){return f.operable}),so=L.filter(function(f){return !f.operable}),t=function(x){return x.map(function(f){return tarjetaBL(f,gat)}).join("")};
+  return "<div style=\"margin:6px 0 4px;font-size:13px\"><span class=\"pill go\" style=\"margin:0 6px 0 0\">OPERABLE</span>"+txtOperable(piso)+" · "+op.length+"</div>"+(op.length?t(op):"<div class=\"nota\">Ninguno.</div>")+
+    "<details"+(gat?" open":"")+"><summary><span class=\"pill warn\" style=\"margin:0 6px 0 0\">SOLO SEÑAL</span>"+txtSolo(piso)+" · "+so.length+"</summary><div style=\"margin-top:6px\">"+(so.length?t(so):"<div class=\"nota\">Ninguno.</div>")+"</div></details>"}
+function pintarBollingerLateral(r,entrada){
+  if(r.salteado)return pintarSalteoSM(r,entrada);
+  MODO_USD=false;
+  var c=r.criterios,E=r.embudo,piso=r.piso_millones,h="";
+  $("hora").textContent="Bollinger lateral · datos al "+dmy2(r.fecha_datos);
+  $("info").innerHTML="Informe de "+dmy(entrada.fecha)+" "+entrada.hora+" · "+fi.format(r.universo.evaluados)+" CEDEARs evaluados"+(r.universo.sin_cotizacion_en_la_fecha?" · "+r.universo.sin_cotizacion_en_la_fecha+" papeles sin cotización ese día (no se evalúan)":"");
+  h+="<div class=\"aviso ambar\"><b>Esto es un filtro, no una recomendación de compra.</b> Sirve para que decidas mirando el gráfico. "+esc(r.nota)+"</div>";
+  (r.avisos||[]).forEach(function(x){h+="<div class=\"aviso ambar\">"+esc(x)+"</div>"});
+  h+=cajaParametros(r);
+  h+="<h3 class=\"bt\">Gatillo de compra <small style=\"font-weight:400;color:var(--muted)\">· "+r.gatillo.length+" papeles</small></h3>"+
+    "<div class=\"nota\" style=\"margin:0 0 8px\">Laterales en la banda inferior donde, en las últimas <b>"+c.vigencia_gatillo+(c.vigencia_gatillo===1?" rueda":" ruedas")+"</b>, el cierre <b>volvió adentro de la banda</b> y el <b>Williams %R ("+c.wr_periodo+")</b> cruzó <b>−"+c.wr_sobreventa+"</b> hacia arriba, y hoy siguen así. Stop "+fnu(c.stop_pct,1)+"% debajo de la banda inferior; objetivo, la media de "+c.bb_periodo+". Ordenados por R/B.</div>"+
+    listaBL(r.gatillo,true,piso,r.mensaje||"Hoy ningún CEDEAR lateral dio el gatillo de compra");
+  h+="<h3 class=\"bt\">En zona, esperando el gatillo <small style=\"font-weight:400;color:var(--muted)\">· "+r.zona.length+" papeles</small></h3>"+
+    "<div class=\"nota\" style=\"margin:0 0 8px\">Cumplen los filtros pero todavía <b>no dieron el gatillo</b>: no es señal de entrada. Ordenados del más cerca al más lejos de la banda inferior.</div>"+
+    listaBL(r.zona,false,piso,r.mensaje_zona||"Hoy ningún CEDEAR lateral está en la banda inferior");
+  h+="<h3 class=\"bt\">Cuántos pasan cada filtro</h3><div class=\"tw\"><table class=\"bt chica\"><thead><tr><th>Filtro</th><th>Acumulado</th></tr></thead><tbody>"+
+    [["CEDEARs evaluados",E.evaluados],
+     ["1. Lateral: media de "+c.media_corta+" entre −"+fnu(c.caida_corta_max_pct,1)+"% y +"+fnu(c.subida_corta_max_pct,1)+"% en "+c.pendiente_ruedas+" ruedas, la de "+c.media_larga+" por arriba y con movimiento ≤ "+fnu(c.pendiente_larga_max_pct,1)+"%",E.lateral],
+     ["2. …tocó la banda inferior en las últimas "+c.ruedas_banda+" ruedas y la media de "+c.media_corta+" está ≤ "+fnu(c.dist_corta_max_pct,1)+"% por encima del precio",E.banda],
+     ["3. …separación de bandas entre "+fnu(c.ancho_min_pct,1)+"% y "+fnu(c.ancho_max_pct,1)+"%",E.ancho],
+     ["4. …monto promedio de 5 ruedas ≥ "+fi.format(piso)+" M (operables)",E.liquidez],
+     ["Gatillo de compra (de los que pasan 1 a 3)",E.gatillo],["Gatillo de compra, operables",E.gatillo_operables]]
+      .map(function(f){return "<tr><td>"+esc(f[0])+"</td><td>"+fi.format(f[1])+"</td></tr>"}).join("")+"</tbody></table></div>"+
+    (E.sin_historia?"<div class=\"nota\">"+fi.format(E.sin_historia)+" CEDEARs sin historia suficiente ("+c.ruedas_minimas+" ruedas) no se evalúan.</div>":"");
+  $("out").innerHTML=h}
+
 function mostrar(i){   // i = posición dentro de los informes de la función elegida
   MONEDA_BT="$";
-  var conCtl=fn==="informe"||fn==="sanmarino"||fn==="sanmarinodolar"||fn==="williams";
-  $("ctl").hidden=!conCtl;$("params").hidden=fn!=="informe";$("params-sm").hidden=fn!=="sanmarino";$("params-sd").hidden=fn!=="sanmarinodolar";
-  if(conCtl){prepararCtl();if(fn==="sanmarino")prepararSM();if(fn==="sanmarinodolar")prepararSD();
-    $("ctl-info").textContent=fn==="williams"?"Además corre solo, de lunes a viernes a las 19:15 (hora de Argentina), con BYMA y Nueva York ya cerrados, y repasa a las 08:30 por si a la noche Yahoo no tenía la rueda. Si ningún grupo tiene la rueda (feriado) o faltan datos, lo saltea y lo avisa acá. «Correr ahora» corre con el período y los límites que tengas cargados más abajo (no se guardan: la corrida automática usa los de fábrica). Cambiarlos abajo recalcula al instante sin volver a correr.":fn==="sanmarinodolar"?"Además corre solo, de lunes a viernes a las 21:30 UTC (18:30 en Argentina cuando en EE.UU. es horario de invierno; 17:30 en verano), con la rueda de Nueva York ya cerrada. Si ese día Nueva York no tuvo rueda (feriado) o faltan datos, lo saltea y lo avisa acá. No usa BYMA para los precios.":fn==="sanmarino"?"Además corre solo, de lunes a viernes a las 18:20 (hora de Argentina), con la rueda ya cerrada. Si ese día no hubo rueda o faltan datos, lo saltea y lo avisa acá.":"Además corre solo, de lunes a viernes a las 18:00 (hora de Argentina), con la rueda ya cerrada. Si ese día no hubo rueda o faltan datos, lo saltea y lo avisa acá.";
-    var gh0=ghRepo();if(gh0)$("gh-link").href="https://github.com/"+gh0.o+"/"+gh0.r+"/actions/workflows/"+(fn==="williams"?"williams":fn==="sanmarinodolar"?"sanmarinodolar":fn==="sanmarino"?"sanmarino":"informe")+".yml"}
+  var conCtl=fn==="informe"||fn==="sanmarino"||fn==="sanmarinodolar"||fn==="williams"||fn==="bollingerlateral";
+  $("ctl").hidden=!conCtl;$("params").hidden=fn!=="informe";$("params-sm").hidden=fn!=="sanmarino";$("params-sd").hidden=fn!=="sanmarinodolar";$("params-bl").hidden=fn!=="bollingerlateral";
+  if(conCtl){prepararCtl();if(fn==="sanmarino")prepararSM();if(fn==="sanmarinodolar")prepararSD();if(fn==="bollingerlateral")prepararBL();
+    $("ctl-info").textContent=fn==="bollingerlateral"?"Además corre solo, de lunes a viernes a las 18:40 (hora de Argentina), con la rueda ya cerrada, y repasa de madrugada si la rueda no tenía lista. Si ese día no hubo rueda o faltan datos, lo saltea y lo avisa acá.":fn==="williams"?"Además corre solo, de lunes a viernes a las 19:15 (hora de Argentina), con BYMA y Nueva York ya cerrados, y repasa a las 08:30 por si a la noche Yahoo no tenía la rueda. Si ningún grupo tiene la rueda (feriado) o faltan datos, lo saltea y lo avisa acá. «Correr ahora» corre con el período y los límites que tengas cargados más abajo (no se guardan: la corrida automática usa los de fábrica). Cambiarlos abajo recalcula al instante sin volver a correr.":fn==="sanmarinodolar"?"Además corre solo, de lunes a viernes a las 21:30 UTC (18:30 en Argentina cuando en EE.UU. es horario de invierno; 17:30 en verano), con la rueda de Nueva York ya cerrada. Si ese día Nueva York no tuvo rueda (feriado) o faltan datos, lo saltea y lo avisa acá. No usa BYMA para los precios.":fn==="sanmarino"?"Además corre solo, de lunes a viernes a las 18:20 (hora de Argentina), con la rueda ya cerrada. Si ese día no hubo rueda o faltan datos, lo saltea y lo avisa acá.":"Además corre solo, de lunes a viernes a las 18:00 (hora de Argentina), con la rueda ya cerrada. Si ese día no hubo rueda o faltan datos, lo saltea y lo avisa acá.";
+    var gh0=ghRepo();if(gh0)$("gh-link").href="https://github.com/"+gh0.o+"/"+gh0.r+"/actions/workflows/"+(fn==="bollingerlateral"?"bollingerlateral":fn==="williams"?"williams":fn==="sanmarinodolar"?"sanmarinodolar":fn==="sanmarino"?"sanmarino":"informe")+".yml"}
   var u=urlTaller();if(u)$("correr").href=u;$("correr").hidden=!u||conCtl;   // en CANDIDATOS el botón grande de arriba ya hace esto
   var lista=INDICE.filter(function(e){return e.funcion===fn});
   if(!lista.length){$("hist").hidden=true;$("hora").textContent="";$("info").textContent="";
-    $("out").innerHTML='<div class="vacio">'+(fn==="backtest"?"Todavía no hay backtest. Se genera a pedido: en GitHub, Actions → Backtest → Run workflow.":fn==="informe"?"Todavía no hay informe de candidatos. Se genera a pedido: en GitHub, Actions → Informe diario → Run workflow.":fn==="sanmarino"?"Todavía no hay informe de San Marino. Se genera tocando «Correr ahora» (o en GitHub: Actions → San Marino (MACD) → Run workflow).":fn==="sanmarinodolar"?"Todavía no hay informe de Saint Marino Dólar. Se genera tocando «Correr ahora» (o en GitHub: Actions → Saint Marino Dolar (MACD) → Run workflow).":fn==="williams"?"Todavía no hay informe de Williams. Se genera tocando «Correr ahora» (o en GitHub: Actions → Williams (%R de acciones y CEDEARs) → Run workflow). Tarda unos minutos.":"Todavía no hay informes en esta pantalla.")+'</div>';return Promise.resolve()}
+    $("out").innerHTML='<div class="vacio">'+(fn==="backtest"?"Todavía no hay backtest. Se genera a pedido: en GitHub, Actions → Backtest → Run workflow.":fn==="informe"?"Todavía no hay informe de candidatos. Se genera a pedido: en GitHub, Actions → Informe diario → Run workflow.":fn==="sanmarino"?"Todavía no hay informe de San Marino. Se genera tocando «Correr ahora» (o en GitHub: Actions → San Marino (MACD) → Run workflow).":fn==="sanmarinodolar"?"Todavía no hay informe de Saint Marino Dólar. Se genera tocando «Correr ahora» (o en GitHub: Actions → Saint Marino Dolar (MACD) → Run workflow).":fn==="bollingerlateral"?"Todavía no hay informe de Bollinger lateral. Se genera tocando «Correr ahora» (o en GitHub: Actions → Bollinger lateral → Run workflow). Tarda unos minutos.":fn==="williams"?"Todavía no hay informe de Williams. Se genera tocando «Correr ahora» (o en GitHub: Actions → Williams (%R de acciones y CEDEARs) → Run workflow). Tarda unos minutos.":"Todavía no hay informes en esta pantalla.")+'</div>';return Promise.resolve()}
   var e=lista[i||0];$("hist").hidden=lista.length<2;
   $("hist").innerHTML=lista.map(function(x,k){return '<option value="'+k+'"'+(k===(i||0)?" selected":"")+'>'+dmy(x.fecha)+" "+x.hora+(x.etiqueta?" · "+x.etiqueta:(fn==="backtest"?" · Base":""))+(k===0?" · último":"")+'</option>'}).join("");
   $("out").innerHTML='<div class="vacio">Descifrando…</div>';var fnPedido=fn;
   var etapa="descargar";
-  return traer("data/"+e.archivo).then(function(env){etapa="descifrar";return descifrar(KEY,env)}).then(function(r){if(fnPedido!==fn)return;etapa="mostrar";CUR=r;(fn==="backtest"?pintarBT:fn==="informe"?pintarInforme:fn==="sanmarino"||fn==="sanmarinodolar"?pintarSanMarino:fn==="williams"?pintarWilliams:pintarInforme)(r,e)})
+  return traer("data/"+e.archivo).then(function(env){etapa="descifrar";return descifrar(KEY,env)}).then(function(r){if(fnPedido!==fn)return;etapa="mostrar";CUR=r;(fn==="backtest"?pintarBT:fn==="informe"?pintarInforme:fn==="sanmarino"||fn==="sanmarinodolar"?pintarSanMarino:fn==="williams"?pintarWilliams:fn==="bollingerlateral"?pintarBollingerLateral:pintarInforme)(r,e)})
    .catch(function(err){   // nunca quedarse en «Descifrando…»: decir en qué paso falló y por qué
      if(fnPedido!==fn)return;
      var motivo=etapa==="descargar"?"no se pudo descargar el archivo del informe (¿sin conexión o todavía publicándose? probá de nuevo en un minuto)":
