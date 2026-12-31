@@ -1,7 +1,7 @@
 name: Repaso de madrugada
 
-# Para que a las 7:30 (hora Argentina) esten en el mail las listas de la ultima rueda cerrada: Candidatos, San Marino, Saint Marino Dolar y Williams.
-# Corre los cuatro sistemas en modo "segunda pasada" (--programado --repaso), uno detras de otro:
+# Para que a las 7:30 (hora Argentina) esten en el mail las listas de la ultima rueda cerrada: Candidatos, San Marino, Saint Marino Dolar, Williams y Bollinger lateral.
+# Corre los cinco sistemas en modo "segunda pasada" (--programado --repaso), uno detras de otro:
 #   - si la rueda ya tiene lista (la saco la corrida de la tarde u otra pasada), NO hace nada: ni informe, ni salteo, ni mail (no se duplican los mails);
 #   - si no la tiene (la de la tarde salio SALTEADO porque la fuente todavia no tenia el cierre, o GitHub no la corrio), la publica y la manda por mail;
 #   - si la fuente sigue sin la rueda (feriado, o Yahoo/BYMA todavia no la tienen), no publica nada y lo intenta la pasada siguiente.
@@ -38,7 +38,7 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: pip install -r requirements.txt
-      - name: Pruebas de los cuatro sistemas y de lo que usan
+      - name: Pruebas de los cinco sistemas y de lo que usan
         id: pruebas
         run: |
           python tests_parametros.py
@@ -54,6 +54,7 @@ jobs:
           python tests_macd.py
           python tests_dolar.py
           python tests_williams.py
+          python tests_bollinger_lateral.py
           python tests_respaldo.py
           python tests_correo.py
       # Cada sistema en su paso: si uno falla, los demas corren igual (y la corrida queda marcada con error para verlo). Si fallan las pruebas, no corre ninguno.
@@ -85,6 +86,13 @@ jobs:
           GMAIL_USUARIO: ${{ secrets.GMAIL_USUARIO }}       # copia en claro por mail (correo.py); si no están cargados, no se manda
           GMAIL_CLAVE_APP: ${{ secrets.GMAIL_CLAVE_APP }}
         run: python generar_williams.py --programado --repaso
+      - name: Bollinger lateral (segunda pasada)
+        if: ${{ !cancelled() && steps.pruebas.outcome == 'success' }}
+        env:
+          CLAVE_ACCESO: ${{ secrets.CLAVE_ACCESO }}
+          GMAIL_USUARIO: ${{ secrets.GMAIL_USUARIO }}       # copia en claro por mail (correo.py); si no están cargados, no se manda
+          GMAIL_CLAVE_APP: ${{ secrets.GMAIL_CLAVE_APP }}
+        run: python generar_bollinger_lateral.py --programado --repaso
       - name: Guardar en el repositorio
         id: guardar
         if: ${{ !cancelled() }}

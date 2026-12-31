@@ -15,7 +15,7 @@ import json, os, smtplib, ssl
 from email.message import EmailMessage
 
 SERVIDOR, PUERTO = "smtp.gmail.com", 465
-SISTEMAS = {"informe": "Candidatos", "sanmarino": "San Marino", "sanmarinodolar": "Saint Marino Dolar", "williams": "Williams"}
+SISTEMAS = {"informe": "Candidatos", "sanmarino": "San Marino", "sanmarinodolar": "Saint Marino Dolar", "williams": "Williams", "bollingerlateral": "Bollinger Lateral"}
 BUFFER_STOP = 0.01                       # el mismo de informe.py (stop = soporte − 1% en RUPTURA y REBOTE; en BOLLINGER el stop es la banda inferior)
 
 
@@ -230,6 +230,23 @@ def sin_series(out):
     return {**out, "filas": [{k: v for k, v in f.items() if k not in ("h", "l", "c", "fs")} for f in out["filas"]]}
 
 
+def _cuerpo_bollinger_lateral(out):
+    """BOLLINGER LATERAL: el embudo (cuántos pasaron cada filtro), los que dieron el gatillo con entrada, stop y objetivo, y los que están en zona esperando el gatillo."""
+    e, c = out.get("embudo") or {}, out.get("criterios") or {}
+    lineas = [f"CEDEARs evaluados: {e.get('evaluados', 0)} (sin historia suficiente: {e.get('sin_historia', 0)}). Laterales: {e.get('lateral', 0)}. En la banda inferior: {e.get('banda', 0)}. "
+              f"Con la separación de bandas pedida: {e.get('ancho', 0)}. Con liquidez (>= {_n(c.get('piso_millones'))} M$ prom. 5 ruedas): {e.get('liquidez', 0)}. "
+              f"Con gatillo: {e.get('gatillo', 0)} ({e.get('gatillo_operables', 0)} operables).", ""]
+    col = [("papel", lambda f: f["ticker"]), ("precio", lambda f: f.get("precio")), ("banda inf.", lambda f: f.get("banda_inf")), ("stop", lambda f: f.get("stop")),
+           ("stop %", lambda f: f.get("stop_pct")), ("objetivo (media)", lambda f: f.get("objetivo")), ("objetivo %", lambda f: f.get("objetivo_pct")), ("R/B", lambda f: f.get("rb")),
+           ("%R", lambda f: f.get("wr")), ("separación %", lambda f: f.get("ancho_pct")), ("prom. 5 ruedas (M$)", lambda f: f.get("monto5_millones")),
+           ("operable", lambda f: f.get("operable")), ("empresa", lambda f: f.get("empresa"))]
+    lineas += _tabla("GATILLO DE COMPRA (volvió adentro de la banda y el %R salió de la sobreventa)", col, out.get("gatillo") or [], out.get("mensaje"))
+    lineas += _tabla("EN ZONA (lateral en la banda inferior, esperando el gatillo)", col, out.get("zona") or [], out.get("mensaje_zona"))
+    if out.get("nota"):
+        lineas += [out["nota"], ""]
+    return lineas
+
+
 def cuerpo(out):
     sistema = SISTEMAS.get(out.get("funcion"), out.get("funcion"))
     cab = [f"Caídas BYMA — {sistema} — rueda del {out.get('fecha_datos') or '-'}",
@@ -239,7 +256,8 @@ def cuerpo(out):
     if out.get("aviso"):
         cab += [out["aviso"], ""]
     fn = out.get("funcion")
-    lineas = _cuerpo_candidatos(out) if fn == "informe" else _cuerpo_williams(out) if fn == "williams" else _cuerpo_macd(out)
+    lineas = (_cuerpo_candidatos(out) if fn == "informe" else _cuerpo_williams(out) if fn == "williams" else _cuerpo_bollinger_lateral(out) if fn == "bollingerlateral"
+              else _cuerpo_macd(out))
     avisos = out.get("avisos") or []
     if avisos:
         lineas += ["AVISOS"] + [f"- {a}" for a in avisos] + [""]

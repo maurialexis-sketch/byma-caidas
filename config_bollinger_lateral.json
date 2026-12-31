@@ -1,0 +1,21 @@
+{
+  "_comentario": "Pantalla BOLLINGER LATERAL (bollinger_lateral.py + generar_bollinger_lateral.py): valores de FÁBRICA. Los editables (parametros_bl.py) parten de acá y los últimos usados quedan en parametros_bl.json. Todas las cuentas van sobre el cierre ajustado por splits del CEDEAR en pesos (BYMA). Porcentajes brutos, sin comisiones.",
+  "bb_periodo": 20,
+  "bb_desvios": 2,
+  "media_corta": 50,
+  "media_larga": 200,
+  "pendiente_ruedas": 10,
+  "caida_corta_max_pct": 2.0,
+  "subida_corta_max_pct": 2.0,
+  "pendiente_larga_max_pct": 2.0,
+  "dist_corta_max_pct": 12.0,
+  "toque_pct": 1.0,
+  "ruedas_banda": 3,
+  "ancho_min_pct": 15.0,
+  "ancho_max_pct": 25.0,
+  "wr_periodo": 14,
+  "wr_sobreventa": 80,
+  "vigencia_gatillo": 2,
+  "stop_pct": 2.5,
+  "piso_millones": 1000
+}

@@ -18,8 +18,8 @@ Corre solo en GitHub, sin tu PC: trabajos programados arman los informes de CAND
 5. En el celular (Chrome): abrir `https://TU-USUARIO.github.io/NOMBRE-DEL-REPO/`, escribir la clave, menú ⋮ →
    **Instalar app** / *Agregar a la pantalla de inicio*. La clave queda derivada en ese dispositivo; "Cerrar sesión" la borra.
 
-## Copia en claro por mail (CANDIDATOS, SAN MARINO, SAINT MARINO DÓLAR, WILLIAMS)
-Cada corrida de esas cuatro pestañas, además de publicar el informe cifrado, manda una copia **en claro** al Gmail del dueño (`correo.py`).
+## Copia en claro por mail (CANDIDATOS, SAN MARINO, SAINT MARINO DÓLAR, WILLIAMS, BOLLINGER LATERAL)
+Cada corrida de esas cinco pestañas, además de publicar el informe cifrado, manda una copia **en claro** al Gmail del dueño (`correo.py`).
 Sirve para que otra herramienta (por ejemplo un asistente con acceso a ese Gmail) lea las listas sin la clave de la página.
 - **Va solo por mail.** La copia en claro nunca se escribe en el repositorio ni en los logs de Actions (el repositorio es público). Si el envío
   falla, la corrida sigue: el informe ya quedó guardado cifrado y Actions muestra un aviso con el tipo de error, sin contenido.
@@ -483,4 +483,25 @@ drawdown −68,5%, 13 días de duración media. **Sin costos habría dado +0,4%*
     El mail lo pone debajo del título de cada sección; la página lo muestra arriba y lista los sin datos en un desplegable.
   - Si un grupo quedó en una rueda anterior a la que correspondía (`rueda_esperada`; pasó el 18/12 a las 22:22 con los CEDEARs en dólares, que salieron con la rueda del 17/12), el grupo trae `atrasada`
     y el mail lo marca «ATRASADA» con un «ATENCIÓN» en esa sección; la página lo pinta en ámbar.
+
+## Pestaña BOLLINGER LATERAL (CEDEARs laterales en la banda inferior, con gatillo de compra) — 31/12/2026
+Pedido del dueño: «activos con movimiento lateral … en la banda inferior de Bollinger; la de 50 cerca de las velas y por encima de éstas, con la 200 por arriba de la de 50 con pendiente
+constante (casi 0), además con una separación entre las bandas de Bollinger cercana al 20%», con el gatillo de compra al volver adentro de la banda con el Williams %R, y **todos los rangos
+editables** («así cualquier cosa lo cambiamos»). Es un filtro para mirar el gráfico, no una recomendación de compra.
+- **Universo**: todos los CEDEARs en pesos de BYMA (la misma lista que SAN MARINO; no se bajan las acciones). Precios ajustados por splits. Todo sobre la última rueda, sin mirar el futuro.
+- **Filtros, en orden** (`bollinger_lateral.py`; el embudo cuenta cuántos pasan cada uno, acumulado):
+  1. **Lateral**: la media de 50 no cayó más de 2% ni subió más de 2% en 10 ruedas, y la de 200 está **por arriba** de la de 50 y tampoco se movió más de 2% en esas ruedas.
+  2. **En la banda inferior**: algún mínimo de las últimas 3 ruedas tocó o perforó la banda inferior (Bollinger 20 / 2; margen 1%), y hoy la media de 50 está **por encima del cierre**, a no más de 12%.
+     Con bandas de ~20% de ancho la banda inferior queda ~10% debajo de la media central, así que «apenas por arriba de las velas» no puede pedirse más ajustado que eso: por eso 12% de fábrica.
+  3. **Separación de bandas** (superior − inferior) / media central entre 15% y 25% («cercana al 20%»).
+  4. **Liquidez**: monto promedio de 5 ruedas ≥ 1.000 M$ (el mismo piso que SAN MARINO). No borra papeles: marca «operable» o «solo señal», y los operables van primero.
+- **Gatillo de compra** (no al tocar la banda): en las últimas 2 ruedas el cierre **volvió adentro de la banda** (cerró ≥ su banda inferior después de una rueda que cerró debajo) **y** el
+  **Williams %R (14)** cruzó **−80 hacia arriba**, y hoy siguen las dos cosas.
+- **Niveles** (brutos, antes de comisiones): stop 2,5% debajo de la banda inferior; objetivo, la media central (20). R/B = recorrido al objetivo / distancia al stop.
+- **Dos listados**: «Gatillo de compra» (ordenado por R/B) y «En zona, esperando el gatillo» (pasan los filtros, sin gatillo; ordenado por distancia a la banda). Una empresa una vez (la línea más líquida).
+- **Parámetros editables**: los 18 valores (`config_bollinger_lateral.json` = fábrica, `parametros_bl.py` = rangos y reglas cruzadas: media corta < media larga, separación mínima ≤ máxima,
+  ruedas para el toque > vigencia del gatillo). El nivel de sobreventa se escribe en positivo (80 = −80). Se cambian en la página (panel de la pestaña); «Correr ahora» manda **solo los que tocaste**
+  en la única entrada del workflow, `valores` («clave=valor;clave=valor», coma decimal vale), y si la corrida sale bien quedan guardados en `parametros_bl.json` para las siguientes, incluida la automática.
+- **Corridas**: `bollingerlateral.yml`, a demanda y L-V 18:40 (después de SAN MARINO); la segunda pasada la hace el Repaso de madrugada. Si no hubo rueda o faltan datos, saltea y avisa.
+  Publica cifrado (`funcion` = `bollingerlateral`) y manda la copia en claro por mail con asunto «Caídas BYMA | Bollinger Lateral | AAAA-MM-DD» (embudo y las dos tablas). Pruebas: `tests_bollinger_lateral.py`.
 
