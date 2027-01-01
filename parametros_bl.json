@@ -1,0 +1,20 @@
+{
+ "bl_bb_periodo": 20,
+ "bl_bb_desvios": 2.0,
+ "bl_media_corta": 50,
+ "bl_media_larga": 200,
+ "bl_pendiente_ruedas": 10,
+ "bl_caida_corta_max_pct": 2.0,
+ "bl_subida_corta_max_pct": 2.0,
+ "bl_pendiente_larga_max_pct": 2.0,
+ "bl_dist_corta_max_pct": 12.0,
+ "bl_toque_pct": 1.0,
+ "bl_ruedas_banda": 3,
+ "bl_ancho_min_pct": 15.0,
+ "bl_ancho_max_pct": 25.0,
+ "bl_wr_periodo": 14,
+ "bl_wr_sobreventa": 80,
+ "bl_vigencia_gatillo": 2,
+ "bl_stop_pct": 2.5,
+ "bl_piso_millones": 1000
+}
